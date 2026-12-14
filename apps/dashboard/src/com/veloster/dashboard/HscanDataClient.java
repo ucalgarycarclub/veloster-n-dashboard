@@ -17,8 +17,9 @@ final class HscanDataClient {
     HscanDataClient(Gate gate) { this.gate = gate; }
 
     synchronized void start() {
-        // Any jsn_kr build: the decoder takes only exact captured-250902 frames, so other framing is simply ignored.
-        if (session != null || !"jsn_kr".equals(android.os.Build.PRODUCT)) return;
+        // Veloster N units (jsn_kr, jsn_ca): the decoder takes only exact captured-250902 frames, so other framing is
+        // simply ignored. On units with unverified framing the opt-in raw capture can record it for mapping.
+        if (session != null || !com.veloster.vehicle.HeadUnit.isVelosterN()) return;
         session = new Session();
         session.decoder.start();
         session.reader.start();
@@ -113,6 +114,8 @@ final class HscanDataClient {
                 }
             });
             long previous = -1;
+            HscanRawCapture capture = com.veloster.vehicle.HeadUnit.unverifiedFraming()
+                    ? HscanRawCapture.openIfRequested(SystemClock.elapsedRealtime()) : null;
             try {
                 while (active) {
                     Chunk chunk;
@@ -121,13 +124,17 @@ final class HscanDataClient {
                         if (!active) break;
                         chunk = queue.removeFirst();
                     }
+                    if (capture != null && !capture.write(chunk.bytes, chunk.time, chunk.sequence)) capture = null;
                     if (chunk.sequence != previous + 1) parser.reset();
                     previous = chunk.sequence;
                     parser.accept(chunk.bytes, 0, chunk.bytes.length, chunk.time);
                 }
             } catch (InterruptedException stopped) {
                 Thread.currentThread().interrupt();
-            } finally { close(); }
+            } finally {
+                if (capture != null) capture.close();
+                close();
+            }
         }
     }
 
