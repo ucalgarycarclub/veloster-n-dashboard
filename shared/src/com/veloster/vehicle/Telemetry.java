@@ -24,6 +24,8 @@ public final class Telemetry {
     public static int clutchLevel(float t){return Float.isNaN(t)?0:t>=CLUTCH_HOT?2:t>=CLUTCH_WARM?1:0;}
     /** GPS speed calibration factor of the i30 PD build; always 1 here. */
     public static volatile float speedScale=1;
+    /** Head units that never send the N-mode unit event (jsn_ca): infer km/h vs mph from the wheel speeds. */
+    public static volatile boolean inferSpeedUnit;
     public static final float BRAKING_BAR=3;
     public static boolean braking(float sw,float bar){return !Float.isNaN(sw)?sw>0:bar>BRAKING_BAR;}
     public static final String[] LABELS = {"엔진 회전수", "오일 온도", "냉각수 온도", "앞 왼쪽 휠", "앞 오른쪽 휠", "뒤 왼쪽 휠", "뒤 오른쪽 휠", "차량 속도", "EMS 기어", "스로틀", "브레이크 압력", "횡가속", "종가속", "조향각", "외기 온도", "출력 (계산)", "토크 (계산)", "부스트 (계산)", "앞 왼쪽 공기압", "앞 오른쪽 공기압", "뒤 왼쪽 공기압", "뒤 오른쪽 공기압", "TCS", "ESC", "ABS", "배터리 SOC", "배터리 전압", "조향 속도", "e-LSD 수치", "흡기 온도", "변속 레버", "주행거리", "엔진 부하", "요레이트", "주행 모드", "주차 브레이크", "스로틀 개도", "순간 연료소모", "주행가능거리", "평균 연비", "보정 토크", "마찰 토크", "점화 시기", "브레이크 스위치", "조향 토크", "운전석 문", "와이퍼", "조수석 문", "트렁크", "후드", "좌 방향지시등", "우 방향지시등", "변속 권장", "전조등", "미등", "상향등", "클러치 (수동)", "연료 잔량", "촉매 온도", "절대 부하", "DPF 차압", "DPF 온도", "DPF 재생", "DPF 재생 트리거", "DPF 재생 후 거리", "DPF 평균 재생 간격", "DCT 홀수단 클러치 온도", "DCT 짝수단 클러치 온도", "DPF 포집량", "산화촉매 앞 배기 온도", "앞 왼쪽 타이어 온도", "앞 오른쪽 타이어 온도", "뒤 왼쪽 타이어 온도", "뒤 오른쪽 타이어 온도", "DCT 잔량 후보 A 홀수단", "DCT 잔량 후보 A 짝수단", "DCT 잔량 후보 B 홀수단", "DCT 잔량 후보 B 짝수단", "엔진 경고등", "엔진 가동 시간", "공회전 시간", "주행 시간"};
@@ -195,7 +197,22 @@ public final class Telemetry {
     public VehicleProfile profile(){return VehicleProfile.VELOSTER_N;}
     public synchronized void speed(int raw,long now) {
         rawSpeed=raw;
+        inferUnit(now);
         put(7,speedUnit==1?raw*1.609344f:raw,speedUnit>=0 && raw>=0 && raw<511,now);
+    }
+    /**
+     * Only with inferSpeedUnit and no unit event yet: above 15 km/h, the wheel-speed average (km/h, fresh within 1 s)
+     * picks whichever reading of the raw speed lies within 10 % of it. Otherwise the unit stays unknown.
+     */
+    private void inferUnit(long now) {
+        if(!inferSpeedUnit||speedUnit>=0||rawSpeed<=0||rawSpeed>=511)return;
+        float sum=0;
+        for(int i=3;i<=6;i++){if(!valid[i]||now-times[i]>1000)return;sum+=values[i];}
+        float avg=sum/4;
+        if(avg<15)return;
+        float km=Math.abs(rawSpeed-avg),mi=Math.abs(rawSpeed*1.609344f-avg);
+        if(km<avg*0.1f&&km<mi)speedUnit=0;
+        else if(mi<avg*0.1f&&mi<km)speedUnit=1;
     }
     public synchronized void units(byte[] b,long now) {
         speedUnit=b!=null && b.length>=3?(b[0]&1):-1;

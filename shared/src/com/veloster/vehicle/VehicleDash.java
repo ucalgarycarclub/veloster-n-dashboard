@@ -17,6 +17,7 @@ import java.lang.ref.WeakReference;
 /** Opt-in in-activity panel; keeps the original content and all OEM controls alive. */
 public final class VehicleDash extends View implements Runnable {
     private static final Telemetry DATA=new Telemetry();
+    static { Telemetry.inferSpeedUnit=HeadUnit.lacksUnitEvent(); }
     private static WeakReference<VehicleDash> current=new WeakReference<VehicleDash>(null);
     private final Activity activity;
     private final PitRenderer renderer=new PitRenderer();

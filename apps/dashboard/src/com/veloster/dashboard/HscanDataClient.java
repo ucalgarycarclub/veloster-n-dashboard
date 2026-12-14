@@ -18,7 +18,7 @@ final class HscanDataClient {
 
     synchronized void start() {
         // Veloster N units (jsn_kr, jsn_ca): the decoder takes only exact captured-250902 frames, so other framing is
-        // simply ignored. On units with unverified framing the opt-in raw capture can record it for mapping.
+        // simply ignored. On jsn_ca test builds a raw capture records the stream for mapping.
         if (session != null || !com.veloster.vehicle.HeadUnit.isVelosterN()) return;
         session = new Session();
         session.decoder.start();
@@ -115,7 +115,7 @@ final class HscanDataClient {
             });
             long previous = -1;
             HscanRawCapture capture = com.veloster.vehicle.HeadUnit.unverifiedFraming()
-                    ? HscanRawCapture.openIfRequested(SystemClock.elapsedRealtime()) : null;
+                    ? HscanRawCapture.open() : null;
             try {
                 while (active) {
                     Chunk chunk;

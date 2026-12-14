@@ -8,28 +8,37 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 
 /**
- * Opt-in raw copy of what the dashboard reads from @hscan_mux, for mapping an unverified head unit's framing.
- * Off unless /sdcard/vn-hscan-capture exists (adb shell touch /sdcard/vn-hscan-capture). Writes only to
- * /sdcard/vn-hscan-raw-<elapsed ms>.bin, at most 4 MB per session; never writes to the socket.
+ * Raw copy of what the dashboard reads from @hscan_mux, for mapping the Canadian head unit's other functions.
+ * Test builds only (the caller limits it to jsn_ca). Writes external-storage/vn-hscan-raw-<wall clock>.bin, at most
+ * 4 MB per session and at most MAX_FILES files (delete them to capture again); never writes to the socket.
  * Record: "VNHR" magic once, then per chunk: long elapsedRealtime, long sequence, int length, bytes.
  */
 final class HscanRawCapture {
     static final long LIMIT = 4L * 1024 * 1024;
+    static final int MAX_FILES = 5;
     private DataOutputStream out;
     private long written;
 
-    static HscanRawCapture openIfRequested(long now) {
+    static HscanRawCapture open() {
+        File root = Environment.getExternalStorageDirectory();
         try {
-            File root = Environment.getExternalStorageDirectory();
-            if (root == null || !new File(root, "vn-hscan-capture").exists()) return null;
+            if (root == null || !root.isDirectory()) throw new IOException("no external storage: " + root);
+            String[] old = root.list();
+            int existing = 0;
+            if (old != null) for (String n : old) if (n.startsWith("vn-hscan-raw-")) existing++;
+            if (existing >= MAX_FILES) {
+                android.util.Log.i("VehicleDash", "hscan raw capture skipped: " + existing + " files in " + root);
+                return null;
+            }
+            File file = new File(root, "vn-hscan-raw-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
+                    .format(new java.util.Date()) + ".bin");
             HscanRawCapture c = new HscanRawCapture();
-            c.out = new DataOutputStream(new BufferedOutputStream(
-                    new FileOutputStream(new File(root, "vn-hscan-raw-" + now + ".bin")), 16384));
+            c.out = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(file), 16384));
             c.out.writeBytes("VNHR");
-            android.util.Log.i("VehicleDash", "hscan raw capture on");
+            android.util.Log.i("VehicleDash", "hscan raw capture on: " + file.getAbsolutePath());
             return c;
         } catch (IOException e) {
-            android.util.Log.w("VehicleDash", "hscan raw capture unavailable", e);
+            android.util.Log.w("VehicleDash", "hscan raw capture unavailable in " + root, e);
             return null;
         }
     }
