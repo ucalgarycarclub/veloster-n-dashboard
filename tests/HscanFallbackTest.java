@@ -33,6 +33,21 @@ public final class HscanFallbackTest {
         t.hscanJsn(0xc7,0x53,sas,1000);check(near(t,Telemetry.STEERING,-26f,1000),"SAS11 angle, raw sign kept");
         check(Telemetry.displayValue(Telemetry.STEERING,t.sample(Telemetry.STEERING,1000).value)==26f,"shown positive = right");
         sas[0]=(byte)0xff;sas[1]=0x7f;t.hscanJsn(0xc7,0x53,sas,1001);check(!t.sample(Telemetry.STEERING,1001).valid,"0x7fff invalid");
+        // Gear estimate: rpm (OEM power/torque packet, BE16 x0.25 at b1..b2) against CLU11 km/h.
+        t=new Telemetry();
+        float[] perKmh={109.5f,68.6f,45.2f,34.0f,27.4f,22.8f};
+        for(int g=1;g<=6;g++){
+            long at=200000L*g;int kmh=g==1?20:30+12*g;float rpm=perKmh[g-1]*kmh;
+            for(int k=0;k<4;k++){
+                int r=Math.round(rpm*4);t.rpm(new byte[]{0,(byte)(r>>8),(byte)r,0,0,0,0,0},at+k*90);
+                byte[] c={0,(byte)((kmh*2)&255),(byte)(0xa0|((kmh*2)>>8)),(byte)0xc0};t.hscanJsn(0xc7,0x10,c,at+k*90);
+                if(k==1)check(g==1?!t.sample(8,at+k*90).valid:t.sample(8,at+k*90).value==g-1,"gear "+g+" waits for three batches");
+            }
+            check(near(t,8,g,at+270),"gear "+g+" estimated");
+        }
+        int r=Math.round(3000*4);   // 3000 rpm at 50 km/h = 60 rpm per km/h, between 2nd and 3rd: clutch slipping
+        for(int k=0;k<3;k++){t.rpm(new byte[]{0,(byte)(r>>8),(byte)r,0,0,0,0,0},2000000+k*90);t.hscanJsn(0xc7,0x10,new byte[]{0,100,(byte)0xa0,(byte)0xc0},2000000+k*90);}
+        check(!t.sample(8,2000180).valid,"no gear fits: unknown");
         Telemetry.hscanFallbacks=false;
         System.out.println("PASS: "+checks+" jsn_ca hscan fallback checks");
     }
