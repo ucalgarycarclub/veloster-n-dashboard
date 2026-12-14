@@ -26,6 +26,12 @@ public final class Telemetry {
     public static volatile float speedScale=1;
     /** Head units that never send the N-mode unit event (jsn_ca): infer km/h vs mph from the wheel speeds. */
     public static volatile boolean inferSpeedUnit;
+    /**
+     * Head units without the N-mode oil/coolant and NAdd callbacks (jsn_ca): take speed unit, coolant, pedal, brake
+     * pressure and steering angle from the hscan CAN mirrors instead (layouts as Neon Drive's DriveSignals). Checked
+     * against the owner's 2026-12-14 captures: km/h, coolant 91.5..95.3 C idling, pedal 0..14 %, 0..17.4 bar, ±40 deg.
+     */
+    public static volatile boolean hscanFallbacks;
     public static final float BRAKING_BAR=3;
     public static boolean braking(float sw,float bar){return !Float.isNaN(sw)?sw>0:bar>BRAKING_BAR;}
     public static final String[] LABELS = {"엔진 회전수", "오일 온도", "냉각수 온도", "앞 왼쪽 휠", "앞 오른쪽 휠", "뒤 왼쪽 휠", "뒤 오른쪽 휠", "차량 속도", "EMS 기어", "스로틀", "브레이크 압력", "횡가속", "종가속", "조향각", "외기 온도", "출력 (계산)", "토크 (계산)", "부스트 (계산)", "앞 왼쪽 공기압", "앞 오른쪽 공기압", "뒤 왼쪽 공기압", "뒤 오른쪽 공기압", "TCS", "ESC", "ABS", "배터리 SOC", "배터리 전압", "조향 속도", "e-LSD 수치", "흡기 온도", "변속 레버", "주행거리", "엔진 부하", "요레이트", "주행 모드", "주차 브레이크", "스로틀 개도", "순간 연료소모", "주행가능거리", "평균 연비", "보정 토크", "마찰 토크", "점화 시기", "브레이크 스위치", "조향 토크", "운전석 문", "와이퍼", "조수석 문", "트렁크", "후드", "좌 방향지시등", "우 방향지시등", "변속 권장", "전조등", "미등", "상향등", "클러치 (수동)", "연료 잔량", "촉매 온도", "절대 부하", "DPF 차압", "DPF 온도", "DPF 재생", "DPF 재생 트리거", "DPF 재생 후 거리", "DPF 평균 재생 간격", "DCT 홀수단 클러치 온도", "DCT 짝수단 클러치 온도", "DPF 포집량", "산화촉매 앞 배기 온도", "앞 왼쪽 타이어 온도", "앞 오른쪽 타이어 온도", "뒤 왼쪽 타이어 온도", "뒤 오른쪽 타이어 온도", "DCT 잔량 후보 A 홀수단", "DCT 잔량 후보 A 짝수단", "DCT 잔량 후보 B 홀수단", "DCT 잔량 후보 B 짝수단", "엔진 경고등", "엔진 가동 시간", "공회전 시간", "주행 시간"};
@@ -274,6 +280,33 @@ public final class Telemetry {
             put(BAT_VOLTAGE,voltage*0.001f+6,sensorOk&&voltage<=12000,now);
         }else if(funcLow==0x53&&b.length==5){
             int raw=b[2]&255;put(STEERING_SPEED,raw*4,raw<255,now);
+            if(hscanFallbacks){
+                // SAS11 angle: signed little-endian x0.1 deg, positive = left (the same raw sign as NAdd's angle).
+                int angle=(short)(((b[1]&255)<<8)|(b[0]&255));
+                put(STEERING,angle*0.1f,angle!=0x7fff,now);
+            }
+        }else if(funcLow==0x10&&b.length==4){
+            if(hscanFallbacks){
+                // CLU11 speed unit bit (b2 bit 1: 0 km/h, 1 mph), only to fill the missing N-mode unit event.
+                int unit=(b[2]>>1)&1;
+                if(speedUnit!=unit){
+                    speedUnit=unit;
+                    if(seen[7]){values[7]=speedUnit==1?rawSpeed*1.609344f:rawSpeed;valid[7]=rawSpeed>=0&&rawSpeed<511;changed[7]=false;}
+                }
+            }
+        }else if(funcLow==0x73&&b.length==8){
+            if(hscanFallbacks){
+                // EMS12: TEMP_ENG b1 x0.75-48 (the OEM coolant formula), PV_AV_CAN b6 x0.3906 %.
+                int cool=b[1]&255,pedal=b[6]&255;
+                put(2,cool*0.75f-48,cool<255,now);
+                put(9,Math.min(100,pedal*0.3906f),pedal<255,now);
+            }
+        }else if(funcLow==0x30&&b.length==8){
+            if(hscanFallbacks){
+                // ESP12 master cylinder pressure, 12 bits x0.1 bar; 0xfff invalid.
+                int raw=((b[4]&0x3f)<<6)|((b[3]>>2)&0x3f);
+                put(10,raw*0.1f,raw!=0xfff,now);
+            }
         }else if(funcLow==0x23&&b.length==8){
             // JSN/Manual DBC call CAN 0x547 EMS15; AiM names its byte2 ECU_IAT.
             // 255 is conservatively withheld until validity is checked on this car.
