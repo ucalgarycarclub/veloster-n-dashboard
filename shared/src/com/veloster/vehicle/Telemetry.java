@@ -223,17 +223,19 @@ public final class Telemetry {
     }
     /**
      * rpm per km/h in each forward gear of the JSN 6MT: Hyundai's i30 N / Veloster N ratios 3.083 1.931 1.696 1.276
-     * 1.027 0.854 with final drives 4.333 (1st, 2nd) and 3.250 (3rd..6th), on 235/35R19 (647 mm, 2.033 m a turn).
+     * 1.027 0.854 with final drives 4.333 (1st, 2nd) and 3.250 (3rd..6th). 235/35R19 is 2.033 m a turn on paper; the
+     * owner's 12/14 drive (all six gears, CLU11 km/h against rpm) ran 2..6 % above that table in every gear, median
+     * 3.5 %, so the table uses 1.964 m: the cluster's speed per wheel turn, not the tyre's.
      */
     static final float[] RPM_PER_KMH=gearTable();
     private static float[] gearTable(){
         float[] ratio={3.083f,1.931f,1.696f,1.276f,1.027f,0.854f},drive={4.333f,4.333f,3.25f,3.25f,3.25f,3.25f};
-        float[] t=new float[6];for(int i=0;i<6;i++)t[i]=ratio[i]*drive[i]*1000f/(60f*2.033f);return t;
+        float[] t=new float[6];for(int i=0;i<6;i++)t[i]=ratio[i]*drive[i]*1000f/(60f*1.964f);return t;
     }
     private int gearCandidate=-1,gearRun;
     /**
      * jsn_ca has no NAdd gear: estimate it from rpm / km/h when both are fresh, above 8 km/h and 900 rpm, with the
-     * ratio within 7 % of one gear (neighbouring gears are 20 % or more apart) for three CLU11 batches running. Clutch
+     * ratio within 8 % of one gear for three CLU11 batches running. Clutch
      * in, coasting in neutral or reverse leave it unknown. A guess from ratios, never a gearbox signal.
      */
     private void estimateGear(long now){
@@ -241,7 +243,8 @@ public final class Telemetry {
         int g=-1;
         if(valid[0]&&valid[7]&&now-times[0]<500&&now-times[7]<500&&values[7]>=8&&values[0]>=900&&rearView!=1&&rearView!=3){
             float x=values[0]/values[7];
-            for(int i=0;i<6;i++)if(Math.abs(x/RPM_PER_KMH[i]-1)<0.07f)g=i+1;
+            float best=0.08f;   // nearest gear within 8 %; neighbours are 20 % or more apart, so bands never overlap
+            for(int i=0;i<6;i++){float d=Math.abs(x/RPM_PER_KMH[i]-1);if(d<best){best=d;g=i+1;}}
         }
         gearRun=g==gearCandidate?gearRun+1:1;gearCandidate=g;
         if(g<0){if(seen[8]&&valid[8])put(8,0,false,now);return;}
