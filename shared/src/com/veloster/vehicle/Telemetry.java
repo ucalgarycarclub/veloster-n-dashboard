@@ -203,6 +203,7 @@ public final class Telemetry {
     public VehicleProfile profile(){return VehicleProfile.VELOSTER_N;}
     public synchronized void speed(int raw,long now) {
         rawSpeed=raw;
+        if(hscanFallbacks&&seen[7]&&valid[7]&&now-times[7]<1000)return;   // CLU11 is feeding speed (jsn_ca)
         inferUnit(now);
         put(7,speedUnit==1?raw*1.609344f:raw,speedUnit>=0 && raw>=0 && raw<511,now);
     }
@@ -287,12 +288,12 @@ public final class Telemetry {
             }
         }else if(funcLow==0x10&&b.length==4){
             if(hscanFallbacks){
-                // CLU11 speed unit bit (b2 bit 1: 0 km/h, 1 mph), only to fill the missing N-mode unit event.
-                int unit=(b[2]>>1)&1;
-                if(speedUnit!=unit){
-                    speedUnit=unit;
-                    if(seen[7]){values[7]=speedUnit==1?rawSpeed*1.609344f:rawSpeed;valid[7]=rawSpeed>=0&&rawSpeed<511;changed[7]=false;}
-                }
+                // CLU11: cluster speed b1 + b2 bit 0, x0.5 in the unit of b2 bit 1 (0 km/h, 1 mph); 511 invalid.
+                // The OEM speed event only fires on a change, so parked it expired after 60 s on the car (log4);
+                // CLU11 arrives with every batch and also supplies the unit the N-mode event never sent.
+                int unit=(b[2]>>1)&1,raw=((b[2]&1)<<8)|(b[1]&255);
+                speedUnit=unit;
+                put(7,unit==1?raw*0.5f*1.609344f:raw*0.5f,raw!=511,now);
             }
         }else if(funcLow==0x73&&b.length==8){
             if(hscanFallbacks){

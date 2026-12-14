@@ -20,8 +20,11 @@ public final class HscanFallbackTest {
         Telemetry.hscanFallbacks=true;
         t=new Telemetry();
         t.speed(50,1000);check(!t.sample(7,1000).valid,"speed waits for a unit");
-        t.hscanJsn(0xc7,0x10,clu,1001);check(near(t,7,50,1001),"CLU11 km/h validates the pending speed");
-        clu[2]=(byte)0xa2;t.hscanJsn(0xc7,0x10,clu,1002);check(near(t,7,50*1.609344f,1002),"CLU11 mph converts");
+        clu[1]=100;t.hscanJsn(0xc7,0x10,clu,1001);check(near(t,7,50,1001),"CLU11 km/h speed x0.5");
+        t.speed(80,1002);check(near(t,7,50,1002),"OEM event does not override a fresh CLU11 speed");
+        clu[2]=(byte)0xa2;t.hscanJsn(0xc7,0x10,clu,1003);check(near(t,7,50*1.609344f,1003),"CLU11 mph converts");
+        clu[1]=0;clu[2]=(byte)0xa0;t.hscanJsn(0xc7,0x10,clu,70000);check(near(t,7,0,70000),"parked 0 km/h stays valid");
+        clu[1]=(byte)0xff;clu[2]=(byte)0xa1;t.hscanJsn(0xc7,0x10,clu,70001);check(!t.sample(7,70001).valid,"511 invalid");
         t.hscanJsn(0xc7,0x73,ems,1000);
         check(near(t,2,91.5f,1000),"EMS12 coolant");check(near(t,9,0x24*0.3906f,1000),"EMS12 pedal");
         ems[1]=(byte)255;t.hscanJsn(0xc7,0x73,ems,1001);check(!t.sample(2,1001).valid,"coolant 255 invalid");
