@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 STUBS = {
     "com/veloster/diagnostics/ErrorLog.java": "package com.veloster.diagnostics;public class ErrorLog {public static void record(String s,Throwable e){}}",
     'android/content/Context.java': 'package android.content; public class Context {public Context getApplicationContext(){return this;}}',
-    'android/util/Log.java': 'package android.util; public class Log {public static int e(String t,String m,Throwable e){return 0;}}',
+    'android/util/Log.java': 'package android.util; public class Log {public static int e(String t,String m,Throwable e){return 0;}public static int i(String t,String m){return 0;}}',
     'android/os/Handler.java': '''package android.os; import java.util.*;
 public class Handler {
  public static List<Runnable> jobs=new ArrayList<Runnable>();public static long delay;
@@ -26,7 +26,11 @@ public class VehicleDash {public static int writes,clears;
  public static void additional(byte[] b){writes++;}public static void wheels(byte[] b){writes++;}
  public static void speed(int s){writes++;}public static void rearView(int s){writes++;}
  public static void driveMode(byte v,byte m){writes++;}
+ public static void outsideTemp(float t,int u){writes++;}
 }''',
+    'com/veloster/vehicle/HeadUnit.java': 'package com.veloster.vehicle;public final class HeadUnit {public static boolean lacksUnitEvent(){return false;}}',
+    'com/hkmc/datc/DATCTemperatureListener.java': 'package com.hkmc.datc;public class DATCTemperatureListener {public void onOuterTempChanged(float t,int u){}public void onInnerOuterAllTemperatureChanged(float a,int b,float c,int d,float e,int f,int g){}}',
+    'com/hkmc/datc/DATCManager.java': 'package com.hkmc.datc;public class DATCManager {public DATCManager(android.content.Context c){}public void addTemperatureListener(DATCTemperatureListener l){}public void removeTemperatureListener(DATCTemperatureListener l){}}',
     'com/veloster/dashboard/HscanDataClient.java': '''package com.veloster.dashboard;
 final class HscanDataClient {interface Gate {boolean accepts();}static int fail,creates,starts,stops;static Gate gate;
  boolean live;HscanDataClient(Gate g){creates++;if(fail-->0)throw new IllegalStateException("HSCAN unavailable");gate=g;}

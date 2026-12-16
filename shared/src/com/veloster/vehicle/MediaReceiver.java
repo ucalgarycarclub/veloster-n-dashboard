@@ -32,7 +32,9 @@ public final class MediaReceiver extends BroadcastReceiver {
             try{
                 Class<?> type=Class.forName("com.hkmc.mode.ModeManager");
                 Object manager=type.getConstructor(Context.class).newInstance(context);
-                state.mode(((Integer)type.getMethod("getCurrentMode").invoke(manager)).intValue());
+                int mode=((Integer)type.getMethod("getCurrentMode").invoke(manager)).intValue();
+                if(HeadUnit.lacksUnitEvent())android.util.Log.i("VehicleDash","media mode at start "+mode);
+                state.mode(mode);
             }catch(Exception e){
                 state.mode(-1); // A mode from before suspension may no longer be current.
                 android.util.Log.i("VehicleDash","Initial media mode unavailable; waiting for mode broadcast");
@@ -69,6 +71,12 @@ public final class MediaReceiver extends BroadcastReceiver {
     }
     public void onReceive(Context context,Intent intent){
         if(intent==null)return;
+        if(HeadUnit.lacksUnitEvent()){
+            // jsn_ca test builds: which media broadcasts actually arrive (action and extra names only, no track text).
+            android.os.Bundle extras=intent.getExtras();
+            android.util.Log.i("VehicleDash","media broadcast "+intent.getAction()+" extras "+(extras==null?"none":extras.keySet())
+                +(MODE_CHANGED.equals(intent.getAction())?" mode "+intent.getIntExtra("com.hkmc.mode.EXTRA_MODE_TYPE",-1):""));
+        }
         if(MODE_CHANGED.equals(intent.getAction())){
             int before=state.selectedSource();
             if(isInitialStickyBroadcast()&&before!=MediaState.UNKNOWN_SOURCE)return;

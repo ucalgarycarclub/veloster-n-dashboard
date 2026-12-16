@@ -10,6 +10,8 @@ import com.hkmc.micom.VehicleInfoListener;
 import com.hkmc.micom.VehicleInfoManager;
 import com.hkmc.pgs.PgsManager;
 import com.hkmc.pgs.PgsStatusListener;
+import com.hkmc.datc.DATCManager;
+import com.hkmc.datc.DATCTemperatureListener;
 import com.hkmc.setup.VideoSetupListener;
 import com.hkmc.setup.VideoSetupManager;
 import com.veloster.vehicle.VehicleDash;
@@ -32,6 +34,8 @@ final class VehicleDataClient implements Runnable {
     private volatile PgsStatusListener rlistener;
     private VideoSetupManager video;
     private volatile VideoSetupListener dlistener;
+    private DATCManager climate;
+    private volatile DATCTemperatureListener tlistener;
     VehicleDataClient(Context context){this.context=context;}
     private static VehicleDataClient shared;
     /** One client for the app: the dashboard and the floating window (FloatService) share it, so the car is not asked
@@ -97,6 +101,17 @@ final class VehicleDataClient implements Runnable {
             video.addListener(dlistener);
             com.veloster.vehicle.DayNight.oemDim=video.getDim();com.veloster.vehicle.DayNight.oemIllum=video.getIlluminateStatus()?1:0;
         }catch(RuntimeException e){releaseVideo();log("video setup",e);}catch(LinkageError e){releaseVideo();log("video setup",e);}
+        if(climate==null&&com.veloster.vehicle.HeadUnit.lacksUnitEvent())try{
+            // jsn_ca: no N-mode unit/ambient event, so read the outside temperature from the climate service (listener only).
+            climate=new DATCManager(context);
+            tlistener=new DATCTemperatureListener(){
+                public void onOuterTempChanged(float temp,int unit){if(tlistener==this&&accepts(token))VehicleDash.outsideTemp(temp,unit);}
+                public void onInnerOuterAllTemperatureChanged(float a,int b,float c,int d,float e,int f,int g){
+                    if(tlistener==this&&accepts(token))android.util.Log.i("VehicleDash","climate all temps "+a+"/"+b+" "+c+"/"+d+" "+e+"/"+f+" "+g);
+                }
+            };
+            climate.addTemperatureListener(tlistener);
+        }catch(RuntimeException e){releaseClimate();log("climate",e);}catch(LinkageError e){releaseClimate();log("climate",e);}
         if(hscan==null)try{
             hscan=new HscanDataClient(new HscanDataClient.Gate(){public boolean accepts(){return VehicleDataClient.this.accepts(token);}});
         }catch(RuntimeException e){hscan=null;log("HSCAN",e);}catch(LinkageError e){hscan=null;log("HSCAN",e);}
@@ -110,7 +125,7 @@ final class VehicleDataClient implements Runnable {
     synchronized void stop(){
         if(!active)return;active=false;generation++;handler.removeCallbacks(this);
         if(hscan!=null){hscan.stop();hscan=null;}
-        releaseNmode();releaseVehicle();releasePower();releaseRear();releaseVideo();retryMs=2000;
+        releaseNmode();releaseVehicle();releasePower();releaseRear();releaseVideo();releaseClimate();retryMs=2000;
     }
     private void releaseNmode(){
         NModeManager manager=nmode;NModeListener listener=nlistener;nmode=null;nlistener=null;
@@ -136,6 +151,11 @@ final class VehicleDataClient implements Runnable {
         VideoSetupManager manager=video;VideoSetupListener listener=dlistener;video=null;dlistener=null;
         try{if(manager!=null&&listener!=null)manager.removeListener(listener);}
         catch(RuntimeException e){log("video setup stop",e);}catch(LinkageError e){log("video setup stop",e);}
+    }
+    private void releaseClimate(){
+        DATCManager manager=climate;DATCTemperatureListener listener=tlistener;climate=null;tlistener=null;
+        try{if(manager!=null&&listener!=null)manager.removeTemperatureListener(listener);}
+        catch(RuntimeException e){log("climate stop",e);}catch(LinkageError e){log("climate stop",e);}
     }
     private static void log(String source,Throwable error){com.veloster.diagnostics.ErrorLog.record(source,error);android.util.Log.e("NDashboard","Subscription unavailable: "+source,error);}
 }

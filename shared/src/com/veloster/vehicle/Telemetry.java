@@ -32,6 +32,9 @@ public final class Telemetry {
      * against the owner's 2026-12-14 captures: km/h, coolant 91.5..95.3 C idling, pedal 0..14 %, 0..17.4 bar, ±40 deg.
      */
     public static volatile boolean hscanFallbacks;
+    /** FL, FR, RL, RR psi shown instead of sensor readings (a car without TPMS sensors); null shows the sensors. */
+    public static volatile float[] fixedTyrePsi;
+    private float outsideC=Float.NaN;
     public static final float BRAKING_BAR=3;
     public static boolean braking(float sw,float bar){return !Float.isNaN(sw)?sw>0:bar>BRAKING_BAR;}
     public static final String[] LABELS = {"엔진 회전수", "오일 온도", "냉각수 온도", "앞 왼쪽 휠", "앞 오른쪽 휠", "뒤 왼쪽 휠", "뒤 오른쪽 휠", "차량 속도", "EMS 기어", "스로틀", "브레이크 압력", "횡가속", "종가속", "조향각", "외기 온도", "출력 (계산)", "토크 (계산)", "부스트 (계산)", "앞 왼쪽 공기압", "앞 오른쪽 공기압", "뒤 왼쪽 공기압", "뒤 오른쪽 공기압", "TCS", "ESC", "ABS", "배터리 SOC", "배터리 전압", "조향 속도", "e-LSD 수치", "흡기 온도", "변속 레버", "주행거리", "엔진 부하", "요레이트", "주행 모드", "주차 브레이크", "스로틀 개도", "순간 연료소모", "주행가능거리", "평균 연비", "보정 토크", "마찰 토크", "점화 시기", "브레이크 스위치", "조향 토크", "운전석 문", "와이퍼", "조수석 문", "트렁크", "후드", "좌 방향지시등", "우 방향지시등", "변속 권장", "전조등", "미등", "상향등", "클러치 (수동)", "연료 잔량", "촉매 온도", "절대 부하", "DPF 차압", "DPF 온도", "DPF 재생", "DPF 재생 트리거", "DPF 재생 후 거리", "DPF 평균 재생 간격", "DCT 홀수단 클러치 온도", "DCT 짝수단 클러치 온도", "DPF 포집량", "산화촉매 앞 배기 온도", "앞 왼쪽 타이어 온도", "앞 오른쪽 타이어 온도", "뒤 왼쪽 타이어 온도", "뒤 오른쪽 타이어 온도", "DCT 잔량 후보 A 홀수단", "DCT 잔량 후보 A 짝수단", "DCT 잔량 후보 B 홀수단", "DCT 잔량 후보 B 짝수단", "엔진 경고등", "엔진 가동 시간", "공회전 시간", "주행 시간"};
@@ -117,7 +120,7 @@ public final class Telemetry {
         history[i].add(v,ok,now);
     }
     public synchronized void clear() {
-        speedUnit=-1; rearView=0; rawSpeed=0;
+        speedUnit=-1; rearView=0; rawSpeed=0; outsideC=Float.NaN;
         epoch++;ptValid=false;gfValid=false;stdSeen=false;lastComputedPt=-1;lastComputedGf=-1;
         calculation.remove();
         observedPreviousRpm=-1;observedTorqueValid=false;
@@ -250,6 +253,16 @@ public final class Telemetry {
         if(g<0){if(seen[8]&&valid[8])put(8,0,false,now);return;}
         if(gearRun>=3)put(8,g,true,now);
     }
+    /**
+     * Climate-service outside temperature (jsn_ca). The unit argument's meaning is not documented: 1 is read as
+     * Fahrenheit, anything else as Celsius, and only -50..60 C is accepted. To be checked against the cluster.
+     */
+    public synchronized void outside(float temp,int unit,long now){
+        float c=unit==1?(temp-32)*5f/9:temp;
+        boolean ok=!Float.isNaN(c)&&c>=-50&&c<=60;
+        outsideC=ok?c:Float.NaN;
+        put(AMBIENT,c,ok,now);
+    }
     public synchronized void units(byte[] b,long now) {
         speedUnit=b!=null && b.length>=3?(b[0]&1):-1;
         int unit=b!=null && b.length>=3?(b[0]>>1)&3:0;
@@ -324,6 +337,10 @@ public final class Telemetry {
                 speedUnit=unit;
                 put(7,unit==1?raw*0.5f*1.609344f:raw*0.5f,raw!=511,now);
                 estimateGear(now);
+                // Values that arrive rarely or never are refreshed while the car's data is live.
+                if(!Float.isNaN(outsideC))put(AMBIENT,outsideC,true,now);
+                float[] tyres=fixedTyrePsi;
+                if(tyres!=null&&tyres.length==4)for(int i=0;i<4;i++)put(TPMS_FL+i,tyres[i],true,now);
             }
         }else if(funcLow==0x73&&b.length==8){
             if(hscanFallbacks){

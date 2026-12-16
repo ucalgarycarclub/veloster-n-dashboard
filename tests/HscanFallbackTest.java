@@ -48,6 +48,15 @@ public final class HscanFallbackTest {
         int r=Math.round(3000*4);   // 3000 rpm at 50 km/h = 60 rpm per km/h, between 2nd and 3rd: clutch slipping
         for(int k=0;k<3;k++){t.rpm(new byte[]{0,(byte)(r>>8),(byte)r,0,0,0,0,0},2000000+k*90);t.hscanJsn(0xc7,0x10,new byte[]{0,100,(byte)0xa0,(byte)0xc0},2000000+k*90);}
         check(!t.sample(8,2000180).valid,"no gear fits: unknown");
+        // Climate outside temperature and fixed tyre pressures are refreshed by every CLU11 batch.
+        t=new Telemetry();Telemetry.fixedTyrePsi=new float[]{41,41,38,38};
+        t.outside(-15.5f,0,1000);check(near(t,Telemetry.AMBIENT,-15.5f,1000),"outside C");
+        t.hscanJsn(0xc7,0x10,new byte[]{0,0,(byte)0xa0,(byte)0xc0},120000);
+        check(near(t,Telemetry.AMBIENT,-15.5f,120000),"outside stays live with the car");
+        check(near(t,Telemetry.TPMS_FL,41,120000)&&near(t,Telemetry.TPMS_FR,41,120000)&&near(t,Telemetry.TPMS_RL,38,120000)&&near(t,Telemetry.TPMS_RR,38,120000),"fixed tyres");
+        t.outside(5f,1,120001);check(near(t,Telemetry.AMBIENT,-15f,120001),"unit 1 read as F");
+        t.outside(200f,0,120002);check(!t.sample(Telemetry.AMBIENT,120002).valid,"implausible outside rejected");
+        Telemetry.fixedTyrePsi=null;
         Telemetry.hscanFallbacks=false;
         System.out.println("PASS: "+checks+" jsn_ca hscan fallback checks");
     }
