@@ -1,57 +1,115 @@
 package com.veloster.vehicle;
 
-import android.bluetooth.BluetoothProfile;
+import android.bluetooth.BluetoothDevice;
+import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
+import android.content.ServiceConnection;
+import android.os.Binder;
+import android.os.IBinder;
+import android.os.Parcel;
+import java.util.ArrayList;
 
 /**
- * jsn_ca only: synchronous reads from the Broadcom AVRCP controller that the stock Bluetooth music app also reads
- * (BluetoothPlayerManager.getBTAudioStatus / getBTAudioMetaData). It sends no command and registers no event handler,
- * so the stock app's own handler is never replaced. Every call is by reflection; on any failure it stays silent.
+ * jsn_ca only: track length and position for Bluetooth music from the head unit's own AVRCP controller service
+ * (com.android.bluetooth AvrcpControllerService, the one the stock player uses). The Broadcom client library is not
+ * on an app's class path there, so this speaks its binder directly (transaction codes from com.broadcom.bt.odex,
+ * 2018 build). The service keeps callbacks in a RemoteCallbackList, so registering here never displaces the stock
+ * player's. It only asks for the play status; it never sends a command.
  */
-final class BtAvrcp implements BluetoothProfile.ServiceListener {
-    private static final String TYPE="com.broadcom.bt.avrcp.BluetoothAvrcpController";
-    private volatile Object proxy;
-    private boolean asked;
-    private final Runnable ready;
-    BtAvrcp(Runnable ready){this.ready=ready;}
-    void open(Context context){
-        if(asked)return;
-        asked=true;
+final class BtAvrcp implements ServiceConnection {
+    static final String PKG="com.android.bluetooth",CLS="com.broadcom.bt.service.avrcp.AvrcpControllerService";
+    static final String DESC="com.broadcom.bt.avrcp.IBluetoothAvrcpController";
+    static final String CB_DESC="com.broadcom.bt.avrcp.IBluetoothAvrcpControllerCallback";
+    static final int REGISTER=1,UNREGISTER=2,CONNECTED_DEVICES=4,GET_PLAY_STATUS=18,GET_STATUS=28;
+    static final int ON_PLAY_STATUS=8,ON_POSITION=20;
+
+    interface Listener {
+        /** lengthMs or positionMs -1 when not reported; playStatus AVRCP 0 stopped, 1 playing, 2 paused, -1 unknown. */
+        void playStatus(long lengthMs,long positionMs,int playStatus);
+    }
+
+    private final Listener listener;
+    private Context context;
+    private volatile IBinder service;
+    private final Binder callback=new Binder(){
+        @Override protected boolean onTransact(int code,Parcel data,Parcel reply,int flags){
+            if(code!=ON_PLAY_STATUS&&code!=ON_POSITION){
+                // Every other event: acknowledge and ignore.
+                if(code>=1&&code<=26){if(reply!=null)reply.writeNoException();return true;}
+                try{return super.onTransact(code,data,reply,flags);}catch(Exception e){return false;}
+            }
+            try{
+                data.enforceInterface(CB_DESC);
+                if(data.readInt()!=0)BluetoothDevice.CREATOR.createFromParcel(data);
+                if(code==ON_PLAY_STATUS){
+                    long length=data.readInt()&0xffffffffL,position=data.readInt()&0xffffffffL;
+                    int status=data.readByte();
+                    listener.playStatus(valid(length)?length:-1,valid(position)?position:-1,status>=0&&status<=2?status:-1);
+                }else{
+                    long position=data.readInt()&0xffffffffL;
+                    listener.playStatus(-1,valid(position)?position:-1,-1);
+                }
+            }catch(RuntimeException e){MediaReceiver.diag("avrcp callback "+code+" unreadable "+e);}
+            if(reply!=null)reply.writeNoException();
+            return true;
+        }
+    };
+    BtAvrcp(Listener listener){this.listener=listener;}
+    /** AVRCP reports 0xffffffff for "not supported"; anything over 6 h is treated the same. */
+    static boolean valid(long ms){return ms>=0&&ms<6L*3600*1000;}
+
+    void open(Context c){
+        if(context!=null)return;
+        context=c;
         try{
-            Object ok=Class.forName(TYPE).getMethod("getProxy",Context.class,BluetoothProfile.ServiceListener.class).invoke(null,context,this);
-            MediaReceiver.diag("avrcp proxy requested "+ok);
-        }catch(Throwable e){MediaReceiver.diag("avrcp controller unavailable "+e);}
+            // No AUTO_CREATE: attach only to the Bluetooth service that is already running.
+            boolean ok=c.bindService(new Intent(DESC).setClassName(PKG,CLS),this,0);
+            MediaReceiver.diag("avrcp bind "+ok);
+            if(!ok)context=null;
+        }catch(RuntimeException e){MediaReceiver.diag("avrcp bind failed "+e);context=null;}
     }
-    public void onServiceConnected(int profile,BluetoothProfile p){
-        try{if(p==null||!Class.forName(TYPE).isInstance(p))return;}catch(ClassNotFoundException e){return;}
-        proxy=p;
-        if(ready!=null)ready.run();
+    public void onServiceConnected(ComponentName name,IBinder binder){
+        try{
+            if(binder==null||!DESC.equals(binder.getInterfaceDescriptor())){MediaReceiver.diag("avrcp unexpected binder");return;}
+            Parcel in=Parcel.obtain(),out=Parcel.obtain();
+            try{
+                in.writeInterfaceToken(DESC);in.writeStrongBinder(callback);
+                binder.transact(REGISTER,in,out,0);out.readException();
+                service=binder;
+                MediaReceiver.diag("avrcp connected, callback "+(out.readInt()!=0));
+            }finally{out.recycle();in.recycle();}
+        }catch(Exception e){MediaReceiver.diag("avrcp register failed "+e);}
     }
-    public void onServiceDisconnected(int profile){proxy=null;MediaReceiver.diag("avrcp disconnected");}
-    boolean connected(){return proxy!=null;}
-    /** getBTAudioStatus(5): the stock app treats 1 as playing. -1 when unknown. */
-    int status(int which){
-        Object p=proxy;if(p==null)return -1;
-        try{return ((Integer)p.getClass().getMethod("getBTAudioStatus",int.class).invoke(p,which)).intValue();}
-        catch(Throwable e){return -1;}
-    }
-    String meta(int which){
-        Object p=proxy;if(p==null)return null;
-        try{return (String)p.getClass().getMethod("getBTAudioMetaData",int.class).invoke(p,which);}
-        catch(Throwable e){return null;}
+    public void onServiceDisconnected(ComponentName name){service=null;MediaReceiver.diag("avrcp disconnected");}
+    boolean connected(){return service!=null;}
+
+    /** Asks the phone for length, position and state; the answer arrives on the callback. */
+    void requestPlayStatus(){
+        IBinder s=service;if(s==null)return;
+        Parcel in=Parcel.obtain(),out=Parcel.obtain();
+        try{
+            in.writeInterfaceToken(DESC);
+            s.transact(CONNECTED_DEVICES,in,out,0);out.readException();
+            ArrayList<BluetoothDevice> devices=out.createTypedArrayList(BluetoothDevice.CREATOR);
+            if(devices==null||devices.isEmpty())return;
+            Parcel ask=Parcel.obtain(),answer=Parcel.obtain();
+            try{
+                ask.writeInterfaceToken(DESC);ask.writeInt(1);devices.get(0).writeToParcel(ask,0);
+                s.transact(GET_PLAY_STATUS,ask,answer,0);answer.readException();
+            }finally{answer.recycle();ask.recycle();}
+        }catch(Exception e){MediaReceiver.diag("avrcp play status request failed "+e);service=null;}
+        finally{out.recycle();in.recycle();}
     }
     void close(){
-        Object p=proxy;proxy=null;asked=false;
-        if(p==null)return;
-        try{p.getClass().getMethod("closeProxy").invoke(p);}catch(Throwable e){android.util.Log.i("VehicleDash","avrcp close failed "+e);}
-    }
-    /** Duration from a metadata string in milliseconds (AVRCP attribute 7 format), or -1 outside 1 s to 3 h. */
-    static long durationMs(String value){
-        if(value==null)return -1;
-        String v=value.trim();
-        if(v.length()==0||v.length()>9)return -1;
-        for(int i=0;i<v.length();i++)if(v.charAt(i)<'0'||v.charAt(i)>'9')return -1;
-        long ms=Long.parseLong(v);
-        return ms>=1000&&ms<=3L*3600*1000?ms:-1;
+        IBinder s=service;service=null;
+        if(s!=null){
+            Parcel in=Parcel.obtain(),out=Parcel.obtain();
+            try{in.writeInterfaceToken(DESC);in.writeStrongBinder(callback);s.transact(UNREGISTER,in,out,0);out.readException();}
+            catch(Exception e){MediaReceiver.diag("avrcp unregister failed "+e);}
+            finally{out.recycle();in.recycle();}
+        }
+        Context c=context;context=null;
+        if(c!=null)try{c.unbindService(this);}catch(RuntimeException e){MediaReceiver.diag("avrcp unbind failed "+e);}
     }
 }

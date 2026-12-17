@@ -22,9 +22,24 @@ public final class MediaReceiver extends BroadcastReceiver {
     private final Runnable retry=new Runnable(){public void run(){requestTrack(false);}};
     private final MediaState state;
     private Context registered;
-    private final BtAvrcp avrcp=new BtAvrcp(new Runnable(){public void run(){
-        handler.post(new Runnable(){public void run(){diag("avrcp connected");readBluetooth(true);}});
-    }});
+    private int statusLogs;
+    private final BtAvrcp avrcp=new BtAvrcp(new BtAvrcp.Listener(){
+        public void playStatus(final long length,final long position,final int status){
+            handler.post(new Runnable(){public void run(){
+                if(statusLogs<8){statusLogs++;diag("bt play status length "+length+" position "+position+" state "+status);}
+                state.update(1,false,null,false,null,position>=0,position,length>0,length,false,SystemClock.elapsedRealtime());
+                if(status>=0)state.playback(1,status==1?1:0);
+            }});
+        }
+    });
+    /** jsn_ca: while Cassette shows Bluetooth music, ask for its length and position once a second, like the stock player. */
+    private final Runnable poll=new Runnable(){public void run(){
+        handler.removeCallbacks(this);
+        if(!cassette||registered==null||state.selectedSource()!=1)return;
+        if(avrcp.connected())avrcp.requestPlayStatus();
+        handler.postDelayed(this,1000);
+    }};
+    private void pollBluetooth(){if(HeadUnit.lacksUnitEvent()){handler.removeCallbacks(poll);handler.post(poll);}}
     public MediaReceiver(MediaState state){this.state=state;}
     public void start(Context context){
         if(registered!=null)return;
@@ -54,7 +69,8 @@ public final class MediaReceiver extends BroadcastReceiver {
         if(cassette==visible)return;
         cassette=visible;
         handler.removeCallbacks(retry);
-        if(visible)requestTrack(true);
+        if(HeadUnit.lacksUnitEvent())handler.removeCallbacks(poll);
+        if(visible){requestTrack(true);pollBluetooth();}
     }
     private void requestTrack(boolean allowRetry){
         if(!cassette||registered==null)return;
@@ -104,28 +120,6 @@ public final class MediaReceiver extends BroadcastReceiver {
         }
         return b.toString();
     }
-    /**
-     * jsn_ca: play state and, when the Broadcom metadata carries it, the track length, read the same synchronous way
-     * the stock Bluetooth app does. Called on events only (connect, play/pause notice, track change), never polled.
-     */
-    private void readBluetooth(boolean probe){
-        if(!avrcp.connected())return;
-        int playing=avrcp.status(5);
-        if(playing>=0)state.playback(1,playing==1?1:0);
-        if(!probe)return;
-        StringBuilder b=new StringBuilder("bt avrcp status");
-        for(int i=1;i<=6;i++)b.append(' ').append(i).append('=').append(avrcp.status(i));
-        b.append(" meta");
-        long duration=-1;
-        for(int i=3;i<=8;i++){
-            String v=avrcp.meta(i);
-            long ms=BtAvrcp.durationMs(v);
-            if(i==7)duration=ms;
-            b.append(' ').append(i).append('=').append(v==null?"null":ms>=0||v.trim().matches("\\d{1,4}")?v.trim():"text"+v.length());
-        }
-        diag(b.toString());
-        if(duration>0)state.update(1,false,null,false,null,false,-1,true,duration,false,SystemClock.elapsedRealtime());
-    }
     public void onReceive(Context context,Intent intent){
         if(intent==null)return;
         if(HeadUnit.lacksUnitEvent()){
@@ -138,7 +132,7 @@ public final class MediaReceiver extends BroadcastReceiver {
             diag("bt play info"+values(intent));
             // The Broadcom stack's own extra: PLAYING 1 playing, 0 paused or stopped (car log 2026-12-17).
             if(intent.hasExtra("PLAYING")){int p=intent.getIntExtra("PLAYING",-1);if(p==0||p==1)state.playback(1,p);}
-            else readBluetooth(false);
+            pollBluetooth();
             return;
         }
         if(MODE_CHANGED.equals(intent.getAction())){
@@ -150,6 +144,7 @@ public final class MediaReceiver extends BroadcastReceiver {
             if(cassette&&before!=state.selectedSource()){
                 handler.removeCallbacks(retry);
                 requestTrack(true);
+                pollBluetooth();
             }
             return;
         }
@@ -171,7 +166,7 @@ public final class MediaReceiver extends BroadcastReceiver {
             }
             state.artwork(source,intent.hasExtra("artwork_uri"),intent.getStringExtra("artwork_uri"),
                 intent.getByteArrayExtra("artwork_raw_image"),intent.getBooleanExtra("default",false));
-            if(source==1&&HeadUnit.lacksUnitEvent()&&!isInitialStickyBroadcast())readBluetooth(true);
+            if(source==1&&HeadUnit.lacksUnitEvent()&&!isInitialStickyBroadcast())pollBluetooth();
             if(source==1&&intent.hasExtra("playing_state"))state.playback(source,intent.getBooleanExtra("playing_state",false)?1:0);
             else if(source==4&&intent.hasExtra("state")){
                 int status=intent.getIntExtra("state",0);state.playback(source,status==2?1:status==1?0:-1);

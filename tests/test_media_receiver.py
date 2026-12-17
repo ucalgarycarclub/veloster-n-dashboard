@@ -50,6 +50,15 @@ public interface BluetoothProfile {
  interface ServiceListener {void onServiceConnected(int profile,BluetoothProfile proxy);void onServiceDisconnected(int profile);}}''',
     'android/os/Environment.java': '''package android.os;
 public class Environment {public static java.io.File getExternalStorageDirectory(){throw new AssertionError("no media log off jsn_ca");}}''',
+    'com/veloster/vehicle/BtAvrcp.java': '''package com.veloster.vehicle;
+final class BtAvrcp {
+ interface Listener {void playStatus(long l,long p,int s);}
+ BtAvrcp(Listener l){}
+ void open(android.content.Context c){throw new AssertionError("jsn_ca only");}
+ boolean connected(){return false;}
+ void requestPlayStatus(){}
+ void close(){}
+}''',
     'com/veloster/vehicle/HeadUnit.java': '''package com.veloster.vehicle;
 public final class HeadUnit {public static boolean lacksUnitEvent(){return false;}}''',
     'android/content/IntentFilter.java': '''package android.content;
@@ -133,7 +142,7 @@ class MediaReceiverTests(unittest.TestCase):
     def test_cassette_refresh(self):
         java, javac = java_tools()
         with tempfile.TemporaryDirectory() as tmp:
-            files = [VEHICLE / 'MediaReceiver.java', VEHICLE / 'MediaState.java', VEHICLE / 'BtAvrcp.java']
+            files = [VEHICLE / 'MediaReceiver.java', VEHICLE / 'MediaState.java']
             for name, text in {**STUBS, 'MediaReceiverHarness.java': HARNESS}.items():
                 path = Path(tmp) / name
                 path.parent.mkdir(parents=True, exist_ok=True)
