@@ -349,6 +349,14 @@ public final class Telemetry {
                 put(2,cool*0.75f-48,cool<255,now);
                 put(9,Math.min(100,pedal*0.3906f),pedal<255,now);
             }
+        }else if(funcLow==0x26&&b.length==8){
+            if(hscanFallbacks){
+                // Engine oil temperature, b4 x0.75-40 (the OEM N-mode oil formula). Matched on the owner's car
+                // 2026-12-16: raw 136 = 62 C while the cluster bar read about 60 C, then rising with the engine;
+                // 174-180 (90-95 C) on the warm 12-14 captures. 255 withheld as invalid.
+                int raw=b[4]&255;
+                put(1,raw*0.75f-40,raw<255,now);
+            }
         }else if(funcLow==0x30&&b.length==8){
             if(hscanFallbacks){
                 // ESP12 master cylinder pressure, 12 bits x0.1 bar; 0xfff invalid.

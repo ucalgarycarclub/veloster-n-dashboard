@@ -13,8 +13,8 @@ public final class HscanFallbackTest {
 
         Telemetry.hscanFallbacks=false;
         Telemetry t=new Telemetry();
-        t.hscanJsn(0xc7,0x73,ems,1000);t.hscanJsn(0xc7,0x30,esp,1000);t.hscanJsn(0xc7,0x53,sas,1000);t.hscanJsn(0xc7,0x10,clu,1000);t.speed(50,1000);
-        check(!t.sample(2,1000).seen&&!t.sample(9,1000).seen&&!t.sample(10,1000).seen&&!t.sample(Telemetry.STEERING,1000).seen,"off: Korean unit unchanged");
+        t.hscanJsn(0xc7,0x73,ems,1000);t.hscanJsn(0xc7,0x30,esp,1000);t.hscanJsn(0xc7,0x26,new byte[8],1000);t.hscanJsn(0xc7,0x53,sas,1000);t.hscanJsn(0xc7,0x10,clu,1000);t.speed(50,1000);
+        check(!t.sample(1,1000).seen&&!t.sample(2,1000).seen&&!t.sample(9,1000).seen&&!t.sample(10,1000).seen&&!t.sample(Telemetry.STEERING,1000).seen,"off: Korean unit unchanged");
         check(!t.sample(7,1000).valid,"off: no unit from CLU11");
 
         Telemetry.hscanFallbacks=true;
@@ -28,6 +28,9 @@ public final class HscanFallbackTest {
         t.hscanJsn(0xc7,0x73,ems,1000);
         check(near(t,2,91.5f,1000),"EMS12 coolant");check(near(t,9,0x24*0.3906f,1000),"EMS12 pedal");
         ems[1]=(byte)255;t.hscanJsn(0xc7,0x73,ems,1001);check(!t.sample(2,1001).valid,"coolant 255 invalid");
+        byte[] oil={0,0,(byte)0xc0,0x2c,(byte)0x88,(byte)0xb8,0x49,0x24};  // fn 0x26 from the 12-16 drive
+        t.hscanJsn(0xc7,0x26,oil,1000);check(near(t,1,62f,1000),"fn 0x26 b4 oil x0.75-40");
+        oil[4]=(byte)255;t.hscanJsn(0xc7,0x26,oil,1001);check(!t.sample(1,1001).valid,"oil 255 invalid");
         t.hscanJsn(0xc7,0x30,esp,1000);check(near(t,10,17.4f,1000),"ESP12 cylinder pressure");
         esp[3]=(byte)0xfc;esp[4]=0x3f;t.hscanJsn(0xc7,0x30,esp,1001);check(!t.sample(10,1001).valid,"0xfff invalid");
         t.hscanJsn(0xc7,0x53,sas,1000);check(near(t,Telemetry.STEERING,-26f,1000),"SAS11 angle, raw sign kept");

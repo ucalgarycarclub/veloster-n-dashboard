@@ -19,15 +19,15 @@ final class BtAvrcp implements BluetoothProfile.ServiceListener {
         asked=true;
         try{
             Object ok=Class.forName(TYPE).getMethod("getProxy",Context.class,BluetoothProfile.ServiceListener.class).invoke(null,context,this);
-            android.util.Log.i("VehicleDash","avrcp proxy requested "+ok);
-        }catch(Throwable e){android.util.Log.i("VehicleDash","avrcp controller unavailable "+e);}
+            MediaReceiver.diag("avrcp proxy requested "+ok);
+        }catch(Throwable e){MediaReceiver.diag("avrcp controller unavailable "+e);}
     }
     public void onServiceConnected(int profile,BluetoothProfile p){
         try{if(p==null||!Class.forName(TYPE).isInstance(p))return;}catch(ClassNotFoundException e){return;}
         proxy=p;
         if(ready!=null)ready.run();
     }
-    public void onServiceDisconnected(int profile){proxy=null;}
+    public void onServiceDisconnected(int profile){proxy=null;MediaReceiver.diag("avrcp disconnected");}
     boolean connected(){return proxy!=null;}
     /** getBTAudioStatus(5): the stock app treats 1 as playing. -1 when unknown. */
     int status(int which){

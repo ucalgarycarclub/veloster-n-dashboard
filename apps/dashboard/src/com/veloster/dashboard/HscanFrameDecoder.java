@@ -51,9 +51,9 @@ final class HscanFrameDecoder {
         offset = 11;
         for (int i = 0; i < count; i++) {
             int function = frame[offset++] & 255, size = frame[offset++] & 255;
-            // 0x10 CLU11, 0x30 ESP12 and 0x73 EMS12 are used only where Telemetry.hscanFallbacks is on (jsn_ca).
+            // 0x10 CLU11, 0x26, 0x30 ESP12 and 0x73 EMS12 are used only where Telemetry.hscanFallbacks is on (jsn_ca).
             if (((function == 7 || function == 0x23 || function == 0x5a || function == 0x6e
-                    || function == 0x30 || function == 0x73) && size == 8)
+                    || function == 0x26 || function == 0x30 || function == 0x73) && size == 8)
                 || (function == 0x53 && size == 5) || (function == 0x10 && size == 4)) {
                 byte[] value = new byte[size]; System.arraycopy(frame, offset, value, 0, size);
                 sink.record(function, value, receivedAt);

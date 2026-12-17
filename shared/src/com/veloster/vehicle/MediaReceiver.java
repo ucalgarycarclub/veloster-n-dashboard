@@ -82,7 +82,7 @@ public final class MediaReceiver extends BroadcastReceiver {
      * external-storage/vn-media-log.txt (at most 256 KB, then it stops). Action, extra names and modes only.
      */
     private static long diagBytes;
-    private static synchronized void diag(String line){
+    static synchronized void diag(String line){
         android.util.Log.i("VehicleDash",line);
         if(diagBytes>256*1024)return;
         try{
@@ -136,7 +136,9 @@ public final class MediaReceiver extends BroadcastReceiver {
         }
         if(PLAY_INFO.equals(intent.getAction())){
             diag("bt play info"+values(intent));
-            readBluetooth(false);
+            // The Broadcom stack's own extra: PLAYING 1 playing, 0 paused or stopped (car log 2026-12-17).
+            if(intent.hasExtra("PLAYING")){int p=intent.getIntExtra("PLAYING",-1);if(p==0||p==1)state.playback(1,p);}
+            else readBluetooth(false);
             return;
         }
         if(MODE_CHANGED.equals(intent.getAction())){
