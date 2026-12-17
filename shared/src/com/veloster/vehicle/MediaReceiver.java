@@ -31,13 +31,22 @@ public final class MediaReceiver extends BroadcastReceiver {
                 if(status>=0)state.playback(1,status==1?1:0);
             }});
         }
+        public void metadata(final String artist,final String title){
+            handler.post(new Runnable(){public void run(){
+                diag("bt metadata (title "+(title==null?"null":"text"+title.length())+")");
+                // The widget broadcast is not sent for every skip; the service's own callback is.
+                if(title!=null&&title.trim().length()>0)
+                    state.update(1,true,title,artist!=null,artist,false,-1,false,-1,false,SystemClock.elapsedRealtime());
+            }});
+        }
     });
-    /** jsn_ca: while Cassette shows Bluetooth music, ask for its length and position once a second, like the stock player. */
+    /** jsn_ca: ask the Bluetooth service for length and position when Cassette shows Bluetooth music. */
     private final Runnable poll=new Runnable(){public void run(){
         handler.removeCallbacks(this);
         if(!cassette||registered==null||state.selectedSource()!=1)return;
+        // The 2018 Canadian service never answers getPlayStatus (no onGetPlayStatusRsp call in Bluetooth.odex),
+        // so it is asked once per Cassette visit and source switch only, to show in the log if a phone answers.
         if(avrcp.connected())avrcp.requestPlayStatus();
-        handler.postDelayed(this,1000);
     }};
     private void pollBluetooth(){if(HeadUnit.lacksUnitEvent()){handler.removeCallbacks(poll);handler.post(poll);}}
     public MediaReceiver(MediaState state){this.state=state;}

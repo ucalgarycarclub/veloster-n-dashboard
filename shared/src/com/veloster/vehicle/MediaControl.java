@@ -57,7 +57,11 @@ public final class MediaControl {
             try{
                 request.writeInterfaceToken(descriptor);for(int value:arguments)request.writeInt(value);
                 if(!binder.transact(transaction,request,reply,0))return false;
-                reply.readException();return !intResult||reply.readInt()==0;
+                reply.readException();
+                if(!intResult)return true;
+                int result=reply.readInt();
+                if(HeadUnit.lacksUnitEvent())MediaReceiver.diag("media command "+transaction+" "+java.util.Arrays.toString(arguments)+" result "+result);
+                return result==0;
             }finally{reply.recycle();request.recycle();}
         }finally{context.unbindService(connection);}
     }

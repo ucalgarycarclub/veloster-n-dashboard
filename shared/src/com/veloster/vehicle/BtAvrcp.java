@@ -22,11 +22,13 @@ final class BtAvrcp implements ServiceConnection {
     static final String DESC="com.broadcom.bt.avrcp.IBluetoothAvrcpController";
     static final String CB_DESC="com.broadcom.bt.avrcp.IBluetoothAvrcpControllerCallback";
     static final int REGISTER=1,UNREGISTER=2,CONNECTED_DEVICES=4,GET_PLAY_STATUS=18,GET_STATUS=28;
-    static final int ON_PLAY_STATUS=8,ON_POSITION=20;
+    static final int ON_PLAY_STATUS=8,ON_POSITION=20,ON_META_DATA=26;
 
     interface Listener {
         /** lengthMs or positionMs -1 when not reported; playStatus AVRCP 0 stopped, 1 playing, 2 paused, -1 unknown. */
         void playStatus(long lengthMs,long positionMs,int playStatus);
+        /** The service's own track announcement (GetMetaDataCallback: artist, then title), sent on every track change. */
+        void metadata(String artist,String title);
     }
 
     private final Listener listener;
@@ -34,9 +36,18 @@ final class BtAvrcp implements ServiceConnection {
     private volatile IBinder service;
     private final Binder callback=new Binder(){
         @Override protected boolean onTransact(int code,Parcel data,Parcel reply,int flags){
+            if(code==ON_META_DATA){
+                try{
+                    data.enforceInterface(CB_DESC);
+                    String artist=data.readString(),title=data.readString();
+                    listener.metadata(artist,title);
+                }catch(RuntimeException e){MediaReceiver.diag("avrcp metadata unreadable "+e);}
+                if(reply!=null)reply.writeNoException();
+                return true;
+            }
             if(code!=ON_PLAY_STATUS&&code!=ON_POSITION){
                 // Every other event: acknowledge and ignore.
-                if(code>=1&&code<=26){if(reply!=null)reply.writeNoException();return true;}
+                if(code>=1&&code<=25){if(reply!=null)reply.writeNoException();return true;}
                 try{return super.onTransact(code,data,reply,flags);}catch(Exception e){return false;}
             }
             try{
