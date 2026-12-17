@@ -21,6 +21,7 @@ public final class VehicleDash extends View implements Runnable {
         Telemetry.inferSpeedUnit=Telemetry.hscanFallbacks=HeadUnit.lacksUnitEvent();
         // The owner's jsn_ca car has no TPMS sensors; at their request it shows their set pressures (psi) instead.
         if(HeadUnit.lacksUnitEvent())Telemetry.fixedTyrePsi=new float[]{41,41,38,38};
+        CassetteCluster.shuffleWithoutArt=HeadUnit.lacksUnitEvent();
     }
     private static WeakReference<VehicleDash> current=new WeakReference<VehicleDash>(null);
     private final Activity activity;
