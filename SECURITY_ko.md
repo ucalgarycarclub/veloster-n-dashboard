@@ -41,6 +41,7 @@ N 계기판 (`com.veloster.dashboard`)
 | `RECEIVE_BOOT_COMPLETED` | 켜 둔 경우 부팅 뒤 플로팅 창 복원 |
 | `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE` | 설정 백업, 기록, 글꼴 |
 | `REBOOT` | 글꼴 변경 뒤 재시작 |
+| `BLUETOOTH` | 카세트: 헤드유닛 자체 블루투스 서비스를 통한 블루투스 음악 재생/일시정지와 곡 정보. 페어링, 검색, 연결 변경 없음 |
 
 내 앱 (`com.veloster.carplayhub`)
 

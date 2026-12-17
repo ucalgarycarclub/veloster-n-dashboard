@@ -41,6 +41,7 @@ N Dashboard (`com.veloster.dashboard`)
 | `RECEIVE_BOOT_COMPLETED` | Restoring the floating window after boot, if switched on |
 | `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE` | Settings backup, records, fonts |
 | `REBOOT` | Restart after a font change |
+| `BLUETOOTH` | Cassette: Bluetooth music play/pause and track info from the head unit's own Bluetooth service. No pairing, scanning or connection changes |
 
 My Apps (`com.veloster.carplayhub`)
 

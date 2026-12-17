@@ -28,8 +28,11 @@ public final class MediaControl {
             request.putExtra("Value1",displayedMode==0x31?9:12);request.putExtra("Value2",playState==1?0:1);
             context.sendBroadcast(request);return true;
         }
+        // sendBTAudioCommand (transaction 27 on both firmwares). The jsn_ca player uses 2 for play and 3 for pause
+        // (AvrcpPlayer.play / pauseInternal); the Korean unit's 3 is kept there unchanged.
         if(displayedMode==0x36)return bound(context,displayedMode,"com.android.bluetooth",
-            "com.broadcom.bt.service.avrcp.AvrcpControllerService","com.broadcom.bt.avrcp.IBluetoothAvrcpController",27,new int[]{3,0},true);
+            "com.broadcom.bt.service.avrcp.AvrcpControllerService","com.broadcom.bt.avrcp.IBluetoothAvrcpController",27,
+            new int[]{HeadUnit.lacksUnitEvent()&&playState!=1?2:3,0},true);
         if(displayedMode==0x74){
             if(playState!=0&&playState!=1)return false;
             return bound(context,displayedMode,"com.google.android.projection.sink",
