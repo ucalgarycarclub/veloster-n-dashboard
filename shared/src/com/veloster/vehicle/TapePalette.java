@@ -120,6 +120,14 @@ final class TapePalette {
         return new TapePalette(stock,level<125?-1:pastel?1:0,accent);
     }
 
+    /** One of the 14 families at random, never the same as the previous pick (for tracks without cover art). */
+    static TapePalette random(TapePalette previous,java.util.Random random){
+        int i=random.nextInt(previous==null?STOCKS.length:STOCKS.length-1);
+        if(previous!=null&&i>=previous.stock.ordinal())i++;
+        Stock stock=STOCKS[i];
+        return new TapePalette(stock,0,stock.accent);
+    }
+
     boolean samePrint(TapePalette other){
         return other!=null&&other.stock==stock&&other.paper==paper&&other.accent==accent;
     }

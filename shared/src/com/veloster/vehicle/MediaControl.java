@@ -28,6 +28,10 @@ public final class MediaControl {
             request.putExtra("Value1",displayedMode==0x31?9:12);request.putExtra("Value2",playState==1?0:1);
             context.sendBroadcast(request);return true;
         }
+        // sendBTAudioCommand(3,0) (transaction 27): play/pause by the service's own state. It is exactly what the
+        // stock player's play/pause key sends on jsn_ca too (BluetoothPlayerManager.playPause -> AvrcpPlayer.play).
+        // Never 1 or 2: on jsn_ca those start and end Bluetooth audio mode, and after 2 the service refuses to play
+        // and stops announcing tracks until the source is switched away and back.
         if(displayedMode==0x36)return bound(context,displayedMode,"com.android.bluetooth",
             "com.broadcom.bt.service.avrcp.AvrcpControllerService","com.broadcom.bt.avrcp.IBluetoothAvrcpController",27,new int[]{3,0},true);
         if(displayedMode==0x74){
@@ -53,7 +57,11 @@ public final class MediaControl {
             try{
                 request.writeInterfaceToken(descriptor);for(int value:arguments)request.writeInt(value);
                 if(!binder.transact(transaction,request,reply,0))return false;
-                reply.readException();return !intResult||reply.readInt()==0;
+                reply.readException();
+                if(!intResult)return true;
+                int result=reply.readInt();
+                if(HeadUnit.lacksUnitEvent())MediaReceiver.diag("media command "+transaction+" "+java.util.Arrays.toString(arguments)+" result "+result);
+                return result==0;
             }finally{reply.recycle();request.recycle();}
         }finally{context.unbindService(connection);}
     }

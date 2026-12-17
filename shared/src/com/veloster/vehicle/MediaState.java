@@ -9,7 +9,7 @@ public final class MediaState {
     public static int modeForSource(String source){for(int i=0;i<SOURCES.length;i++)if(SOURCES[i].equals(source))return MODES[i];return -1;}
     // A missing mode reading allows a widget fallback. A known non-music mode (radio) does not.
     static final int UNKNOWN_SOURCE=-2, NO_MEDIA=-1;
-    private static final long SETTLE_MS=600,NOTICE_MS=5000;
+    private static final long SETTLE_MS=600,NOTICE_MS=5000,KEEP_MS=5000;
     private final Track[] tracks=new Track[ACTIONS.length];
     private int active=NO_MEDIA;
     private boolean modeKnown;
@@ -19,6 +19,7 @@ public final class MediaState {
     private static final class Track {
         String title="",artist="";
         int playState=-1;
+        long updatedAt=Long.MIN_VALUE;
         long position=-1,duration=-1,timeAt=-1;
         String artworkUri="";byte[] artworkBytes;long artworkRevision;
     }
@@ -51,14 +52,24 @@ public final class MediaState {
     }
     public static int source(String action){for(int i=0;i<ACTIONS.length;i++)if(ACTIONS[i].equals(action))return i;return -1;}
     synchronized int selectedSource(){return modeKnown?active:UNKNOWN_SOURCE;}
-    public synchronized void mode(int mode){
+    public synchronized void mode(int mode){mode(mode,Long.MIN_VALUE);}
+    /**
+     * Switching sources normally starts the new source empty, so an old track from before suspension never shows.
+     * A track that source reported within KEEP_MS is kept: the jsn_ca Bluetooth player sends its only metadata at the
+     * moment the mode changes (BluetoothPlayerManager.onModeChanged) and then only on a track change, and that
+     * broadcast can land just before MODE_CHANGED does. MediaReceiver passes a clock only on jsn_ca.
+     */
+    public synchronized void mode(int mode,long now){
         if(mode<0){modeKnown=false;return;}
         int next=NO_MEDIA;
         for(int i=0;i<MODES.length;i++)if(mode==MODES[i]){next=i;break;}
         // The first mode report can confirm a track already received from the same source.
         if(active!=next){
             active=next;pendingAt=-1;noticeUntil=0;announced="";
-            if(next>=0){tracks[next]=new Track();tracks[next].artworkRevision=++artSerial;}
+            Track kept=next>=0?tracks[next]:null;
+            boolean fresh=kept!=null&&now!=Long.MIN_VALUE&&kept.updatedAt!=Long.MIN_VALUE&&now-kept.updatedAt>=0&&now-kept.updatedAt<KEEP_MS;
+            if(next>=0&&!fresh){tracks[next]=new Track();tracks[next].artworkRevision=++artSerial;}
+            else if(fresh&&kept.title.length()>0)pendingAt=now;
         }
         modeKnown=true;
     }
@@ -79,6 +90,7 @@ public final class MediaState {
             if(active==source){if(!modeKnown)active=-1;pendingAt=-1;noticeUntil=0;announced="";}
             return;
         }
+        t.updatedAt=now;
         String before=t.title+"\n"+t.artist;
         if(hasTitle){
             String next=clean(title);

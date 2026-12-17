@@ -37,6 +37,11 @@ public final class TapePaletteTest {
         assert pastel.paper==cover(0xffa0beff,0xff1a1a1a,240).paper;
         assert cover(0xffffff00,0xffffffff,60).paper==Stock.GOLD.dye;
         assert !navy.samePrint(null);
+        // Tracks without cover art: a random family each time, never the same twice in a row, all 14 reachable.
+        java.util.Random rnd=new java.util.Random(7);boolean[] seen=new boolean[Stock.values().length];
+        TapePalette prev=null;
+        for(int i=0;i<2000;i++){TapePalette p=TapePalette.random(prev,rnd);assert prev==null||p.stock!=prev.stock;seen[p.stock.ordinal()]=true;prev=p;}
+        for(boolean b:seen)assert b;
         System.out.println("PASS cassette: 14 stocks, chroma, area, opacity, second ink, paper tone, contrast and print identity");
     }
 }

@@ -16,6 +16,7 @@ public class Handler {
  public Handler(Looper l){}
  public void removeCallbacks(Runnable r){if(r==pending)pending=null;}
  public boolean postDelayed(Runnable r,long ms){assert pending==null && ms==1500;pending=r;return true;}
+ public boolean post(Runnable r){throw new AssertionError("avrcp is jsn_ca only");}
  public static void fire(){Runnable r=pending;pending=null;r.run();}
 }''',
     'android/util/Log.java': '''package android.util;
@@ -37,7 +38,28 @@ public class Intent {
  public int getIntExtra(String k,int d){return hasExtra(k)?(Integer)data.get(k):d;}
  public long getLongExtra(String k,long d){return hasExtra(k)?(Long)data.get(k):d;}
  public boolean getBooleanExtra(String k,boolean d){return hasExtra(k)?(Boolean)data.get(k):d;}
+ public android.os.Bundle getExtras(){return new android.os.Bundle(data.keySet());}
 }''',
+    'android/os/Bundle.java': '''package android.os;
+public class Bundle {private final java.util.Set<String> keys;
+ public Bundle(java.util.Set<String> k){keys=k;}
+ public java.util.Set<String> keySet(){return keys;}
+ public Object get(String k){return null;}}''',
+    'android/bluetooth/BluetoothProfile.java': '''package android.bluetooth;
+public interface BluetoothProfile {
+ interface ServiceListener {void onServiceConnected(int profile,BluetoothProfile proxy);void onServiceDisconnected(int profile);}}''',
+    'android/os/Environment.java': '''package android.os;
+public class Environment {public static java.io.File getExternalStorageDirectory(){throw new AssertionError("no media log off jsn_ca");}}''',
+    'com/veloster/vehicle/BtAvrcp.java': '''package com.veloster.vehicle;
+final class BtAvrcp {
+ interface Listener {void metadata(String a,String t);void connected();}
+ BtAvrcp(Listener l){}
+ void open(android.content.Context c){throw new AssertionError("jsn_ca only");}
+ int playing(){throw new AssertionError("jsn_ca only");}
+ void close(){}
+}''',
+    'com/veloster/vehicle/HeadUnit.java': '''package com.veloster.vehicle;
+public final class HeadUnit {public static boolean lacksUnitEvent(){return false;}}''',
     'android/content/IntentFilter.java': '''package android.content;
 public class IntentFilter {public void addAction(String a){}}''',
     'android/content/BroadcastReceiver.java': '''package android.content;

@@ -20,10 +20,11 @@ final class HscanFeed {
     /**
      * The Veloster N head unit (any build number). The framing was captured on eng.vmadmin.20250902.081552;
      * HscanFrames accepts only exact frames (header, XOR checksum, sizes, zero padding), so another build with
-     * other framing just stays at NO SIGNAL. Elsewhere (not jsn_kr) the view runs the demo.
+     * other framing just stays at NO SIGNAL. jsn_ca (Canada) is accepted on the same terms. Elsewhere the view runs
+     * the demo.
      */
     static boolean supported() {
-        return "jsn_kr".equals(android.os.Build.PRODUCT);
+        return com.veloster.vehicle.HeadUnit.isVelosterN();
     }
 
     synchronized void start() {

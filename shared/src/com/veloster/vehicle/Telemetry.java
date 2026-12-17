@@ -24,6 +24,17 @@ public final class Telemetry {
     public static int clutchLevel(float t){return Float.isNaN(t)?0:t>=CLUTCH_HOT?2:t>=CLUTCH_WARM?1:0;}
     /** GPS speed calibration factor of the i30 PD build; always 1 here. */
     public static volatile float speedScale=1;
+    /** Head units that never send the N-mode unit event (jsn_ca): infer km/h vs mph from the wheel speeds. */
+    public static volatile boolean inferSpeedUnit;
+    /**
+     * Head units without the N-mode oil/coolant and NAdd callbacks (jsn_ca): take speed unit, coolant, pedal, brake
+     * pressure and steering angle from the hscan CAN mirrors instead (layouts as Neon Drive's DriveSignals). Checked
+     * against the owner's 2026-12-14 captures: km/h, coolant 91.5..95.3 C idling, pedal 0..14 %, 0..17.4 bar, ±40 deg.
+     */
+    public static volatile boolean hscanFallbacks;
+    /** FL, FR, RL, RR psi shown instead of sensor readings (a car without TPMS sensors); null shows the sensors. */
+    public static volatile float[] fixedTyrePsi;
+    private float outsideC=Float.NaN;
     public static final float BRAKING_BAR=3;
     public static boolean braking(float sw,float bar){return !Float.isNaN(sw)?sw>0:bar>BRAKING_BAR;}
     public static final String[] LABELS = {"엔진 회전수", "오일 온도", "냉각수 온도", "앞 왼쪽 휠", "앞 오른쪽 휠", "뒤 왼쪽 휠", "뒤 오른쪽 휠", "차량 속도", "EMS 기어", "스로틀", "브레이크 압력", "횡가속", "종가속", "조향각", "외기 온도", "출력 (계산)", "토크 (계산)", "부스트 (계산)", "앞 왼쪽 공기압", "앞 오른쪽 공기압", "뒤 왼쪽 공기압", "뒤 오른쪽 공기압", "TCS", "ESC", "ABS", "배터리 SOC", "배터리 전압", "조향 속도", "e-LSD 수치", "흡기 온도", "변속 레버", "주행거리", "엔진 부하", "요레이트", "주행 모드", "주차 브레이크", "스로틀 개도", "순간 연료소모", "주행가능거리", "평균 연비", "보정 토크", "마찰 토크", "점화 시기", "브레이크 스위치", "조향 토크", "운전석 문", "와이퍼", "조수석 문", "트렁크", "후드", "좌 방향지시등", "우 방향지시등", "변속 권장", "전조등", "미등", "상향등", "클러치 (수동)", "연료 잔량", "촉매 온도", "절대 부하", "DPF 차압", "DPF 온도", "DPF 재생", "DPF 재생 트리거", "DPF 재생 후 거리", "DPF 평균 재생 간격", "DCT 홀수단 클러치 온도", "DCT 짝수단 클러치 온도", "DPF 포집량", "산화촉매 앞 배기 온도", "앞 왼쪽 타이어 온도", "앞 오른쪽 타이어 온도", "뒤 왼쪽 타이어 온도", "뒤 오른쪽 타이어 온도", "DCT 잔량 후보 A 홀수단", "DCT 잔량 후보 A 짝수단", "DCT 잔량 후보 B 홀수단", "DCT 잔량 후보 B 짝수단", "엔진 경고등", "엔진 가동 시간", "공회전 시간", "주행 시간"};
@@ -109,7 +120,7 @@ public final class Telemetry {
         history[i].add(v,ok,now);
     }
     public synchronized void clear() {
-        speedUnit=-1; rearView=0; rawSpeed=0;
+        speedUnit=-1; rearView=0; rawSpeed=0; outsideC=Float.NaN;
         epoch++;ptValid=false;gfValid=false;stdSeen=false;lastComputedPt=-1;lastComputedGf=-1;
         calculation.remove();
         observedPreviousRpm=-1;observedTorqueValid=false;
@@ -195,7 +206,66 @@ public final class Telemetry {
     public VehicleProfile profile(){return VehicleProfile.VELOSTER_N;}
     public synchronized void speed(int raw,long now) {
         rawSpeed=raw;
+        if(hscanFallbacks&&seen[7]&&valid[7]&&now-times[7]<1000)return;   // CLU11 is feeding speed (jsn_ca)
+        inferUnit(now);
         put(7,speedUnit==1?raw*1.609344f:raw,speedUnit>=0 && raw>=0 && raw<511,now);
+    }
+    /**
+     * Only with inferSpeedUnit and no unit event yet: above 15 km/h, the wheel-speed average (km/h, fresh within 1 s)
+     * picks whichever reading of the raw speed lies within 10 % of it. Otherwise the unit stays unknown.
+     */
+    private void inferUnit(long now) {
+        if(!inferSpeedUnit||speedUnit>=0||rawSpeed<=0||rawSpeed>=511)return;
+        float sum=0;
+        for(int i=3;i<=6;i++){if(!valid[i]||now-times[i]>1000)return;sum+=values[i];}
+        float avg=sum/4;
+        if(avg<15)return;
+        float km=Math.abs(rawSpeed-avg),mi=Math.abs(rawSpeed*1.609344f-avg);
+        if(km<avg*0.1f&&km<mi)speedUnit=0;
+        else if(mi<avg*0.1f&&mi<km)speedUnit=1;
+    }
+    /**
+     * rpm per km/h in each forward gear of the JSN 6MT: Hyundai's i30 N / Veloster N ratios 3.083 1.931 1.696 1.276
+     * 1.027 0.854 with final drives 4.333 (1st, 2nd) and 3.250 (3rd..6th). 235/35R19 is 2.033 m a turn on paper; the
+     * owner's 12/14 drive (all six gears, CLU11 km/h against rpm) ran 2..6 % above that table in every gear, median
+     * 3.5 %, so the table uses 1.964 m: the cluster's speed per wheel turn, not the tyre's.
+     */
+    static final float[] RPM_PER_KMH=gearTable();
+    private static float[] gearTable(){
+        float[] ratio={3.083f,1.931f,1.696f,1.276f,1.027f,0.854f},drive={4.333f,4.333f,3.25f,3.25f,3.25f,3.25f};
+        float[] t=new float[6];for(int i=0;i<6;i++)t[i]=ratio[i]*drive[i]*1000f/(60f*1.964f);return t;
+    }
+    private int gearCandidate=-1,gearRun;
+    /**
+     * jsn_ca has no NAdd gear: estimate it from rpm / km/h when both are fresh, above 8 km/h and 900 rpm, with the
+     * ratio within 8 % of one gear for three CLU11 batches running. Clutch
+     * in, coasting in neutral or reverse leave it unknown. A guess from ratios, never a gearbox signal.
+     */
+    private void estimateGear(long now){
+        if(!hscanFallbacks)return;
+        int g=-1;
+        if(valid[0]&&valid[7]&&now-times[0]<500&&now-times[7]<500&&values[7]>=8&&values[0]>=900&&rearView!=1&&rearView!=3){
+            float x=values[0]/values[7];
+            float best=0.08f;   // nearest gear within 8 %; neighbours are 20 % or more apart, so bands never overlap
+            for(int i=0;i<6;i++){float d=Math.abs(x/RPM_PER_KMH[i]-1);if(d<best){best=d;g=i+1;}}
+        }
+        gearRun=g==gearCandidate?gearRun+1:1;gearCandidate=g;
+        if(g<0){if(seen[8]&&valid[8])put(8,0,false,now);return;}
+        if(gearRun>=3)put(8,g,true,now);
+    }
+    /**
+     * Climate-service outside temperature (jsn_ca). Unit 1 is Fahrenheit, anything else Celsius (on the car
+     * 2026-12-17: 20.0 with unit 1 while the cluster read -7 C); only -50..60 C is accepted.
+     * Exactly -40 is the climate manager's empty status (DatcStatus() starts both scales at -40.0, and
+     * addTemperatureListener reports it at once, before the climate service's first answer), so it is skipped and
+     * the last reading stays.
+     */
+    public synchronized void outside(float temp,int unit,long now){
+        if(temp==-40f)return;
+        float c=unit==1?(temp-32)*5f/9:temp;
+        boolean ok=!Float.isNaN(c)&&c>=-50&&c<=60;
+        outsideC=ok?c:Float.NaN;
+        put(AMBIENT,c,ok,now);
     }
     public synchronized void units(byte[] b,long now) {
         speedUnit=b!=null && b.length>=3?(b[0]&1):-1;
@@ -257,6 +327,46 @@ public final class Telemetry {
             put(BAT_VOLTAGE,voltage*0.001f+6,sensorOk&&voltage<=12000,now);
         }else if(funcLow==0x53&&b.length==5){
             int raw=b[2]&255;put(STEERING_SPEED,raw*4,raw<255,now);
+            if(hscanFallbacks){
+                // SAS11 angle: signed little-endian x0.1 deg, positive = left (the same raw sign as NAdd's angle).
+                int angle=(short)(((b[1]&255)<<8)|(b[0]&255));
+                put(STEERING,angle*0.1f,angle!=0x7fff,now);
+            }
+        }else if(funcLow==0x10&&b.length==4){
+            if(hscanFallbacks){
+                // CLU11: cluster speed b1 + b2 bit 0, x0.5 in the unit of b2 bit 1 (0 km/h, 1 mph); 511 invalid.
+                // The OEM speed event only fires on a change, so parked it expired after 60 s on the car (log4);
+                // CLU11 arrives with every batch and also supplies the unit the N-mode event never sent.
+                int unit=(b[2]>>1)&1,raw=((b[2]&1)<<8)|(b[1]&255);
+                speedUnit=unit;
+                put(7,unit==1?raw*0.5f*1.609344f:raw*0.5f,raw!=511,now);
+                estimateGear(now);
+                // Values that arrive rarely or never are refreshed while the car's data is live.
+                if(!Float.isNaN(outsideC))put(AMBIENT,outsideC,true,now);
+                float[] tyres=fixedTyrePsi;
+                if(tyres!=null&&tyres.length==4)for(int i=0;i<4;i++)put(TPMS_FL+i,tyres[i],true,now);
+            }
+        }else if(funcLow==0x73&&b.length==8){
+            if(hscanFallbacks){
+                // EMS12: TEMP_ENG b1 x0.75-48 (the OEM coolant formula), PV_AV_CAN b6 x0.3906 %.
+                int cool=b[1]&255,pedal=b[6]&255;
+                put(2,cool*0.75f-48,cool<255,now);
+                put(9,Math.min(100,pedal*0.3906f),pedal<255,now);
+            }
+        }else if(funcLow==0x26&&b.length==8){
+            if(hscanFallbacks){
+                // Engine oil temperature, b4 x0.75-40 (the OEM N-mode oil formula). Matched on the owner's car
+                // 2026-12-16: raw 136 = 62 C while the cluster bar read about 60 C, then rising with the engine;
+                // 174-180 (90-95 C) on the warm 12-14 captures. 255 withheld as invalid.
+                int raw=b[4]&255;
+                put(1,raw*0.75f-40,raw<255,now);
+            }
+        }else if(funcLow==0x30&&b.length==8){
+            if(hscanFallbacks){
+                // ESP12 master cylinder pressure, 12 bits x0.1 bar; 0xfff invalid.
+                int raw=((b[4]&0x3f)<<6)|((b[3]>>2)&0x3f);
+                put(10,raw*0.1f,raw!=0xfff,now);
+            }
         }else if(funcLow==0x23&&b.length==8){
             // JSN/Manual DBC call CAN 0x547 EMS15; AiM names its byte2 ECU_IAT.
             // 255 is conservatively withheld until validity is checked on this car.

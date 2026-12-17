@@ -43,11 +43,16 @@ final class CassetteCluster extends ClusterKit {
         super.trim();
         shell=recycle(shell);meter=recycle(meter);key=recycle(key);display=recycle(display);
         pedalFace=recycle(pedalFace);boostFace=recycle(boostFace);
-        printed=recycle(printed);palette=null;tapeArt=null;printHoldUntil=0;motion.reset();
+        printed=recycle(printed);palette=null;tapeArt=null;printHoldUntil=0;shuffleSong="";motion.reset();
     }
     /** 카세트 찰칵 소리 switch (설정 → 사운드). The click fires only when a key is pressed on screen — never on play/track
      *  changes coming from the phone (those arrive as 재생 중인 곡 없음 then the new track, which clicked twice and grated). */
     static volatile boolean clickSound=true;
+    /** jsn_ca: the Bluetooth player supplies no cover art, so each track without art gets a random colour family. */
+    static volatile boolean shuffleWithoutArt;
+    private final java.util.Random shuffle=new java.util.Random();
+    private String shuffleSong="",pickSong="";
+    private TapePalette pick;
     static volatile int cue;      // ShiftBeep.LATCH/UP/TAP, set by a key press; VehicleDash plays and clears it
     static volatile int keyCmd;   // the media command a pressed key asks VehicleDash to send: -1 prev, 1 next, 2/5 playback toggle
     static int consumeKeyCmd(){int k=keyCmd;keyCmd=0;return k;}
@@ -93,7 +98,10 @@ final class CassetteCluster extends ClusterKit {
             // A single moving assembly: shell, label, tape packs, window and both hubs.
             c.translate(0,drop);
         }
-        selectTape(has?artwork:null,has&&(music.artworkBytes!=null||!music.artworkUri.isEmpty()));
+        // A song is its source and title: the artist can fill in a moment later (jsn_ca Bluetooth sends the title
+        // first, then the player's "unknown artist"), which must not draw a second colour for the same song.
+        selectTape(has?artwork:null,has&&(music.artworkBytes!=null||!music.artworkUri.isEmpty()),
+            has&&!music.title.isEmpty()?music.source+"\n"+music.title:"");
         if(shell!=null)blit(c,printed!=null?printed:shell,0,0,480,282,34,67,514,349);
         else{
             round(c,34,67,514,349,12,0xff503c2d);
@@ -215,7 +223,7 @@ final class CassetteCluster extends ClusterKit {
             return true;}}
         return false;
     }
-    private void selectTape(Bitmap art,boolean requested){
+    private void selectTape(Bitmap art,boolean requested,String song){
         // Track metadata arrives before the asynchronous bitmap. Keep the print and counter layout
         // briefly during decoding, but never put the previous sleeve next to the new track title.
         if(art==null&&requested&&printed!=null){
@@ -223,7 +231,8 @@ final class CassetteCluster extends ClusterKit {
             if(printHoldUntil==0)printHoldUntil=now+220;
             if(now<printHoldUntil)return;
         }
-        if(tapeArt==art&&printHoldUntil==0)return;
+        boolean newSong=shuffleWithoutArt&&art==null&&!requested&&!song.equals(shuffleSong);
+        if(tapeArt==art&&printHoldUntil==0&&!newSong)return;
         printHoldUntil=0;
         tapeArt=art;
         TapePalette next=null;
@@ -232,7 +241,12 @@ final class CassetteCluster extends ClusterKit {
             try{sample.getPixels(swatch,0,32,0,0,32,32);}
             finally{if(sample!=art)sample.recycle();}
             next=TapePalette.choose(swatch);
-        }
+            shuffleSong="";
+        }else if(shuffleWithoutArt&&!requested&&shell!=null&&song.length()>0){
+            // The same track keeps its colour when the deck is reopened; a new track draws again.
+            if(!song.equals(pickSong)){pickSong=song;pick=TapePalette.random(pick,shuffle);}
+            next=pick;shuffleSong=song;
+        }else if(shell!=null)shuffleSong=song;
         if(next==null){
             printed=recycle(printed);
             palette=null;

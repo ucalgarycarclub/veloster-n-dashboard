@@ -12,6 +12,8 @@ import android.os.SystemClock;
 public final class MediaReceiver extends BroadcastReceiver {
     private static final String MODE_CHANGED="com.hkmc.intent.action.MODE_CHANGED";
     private static final String REFRESH="com.hkmc.request.widgetupdate";
+    // jsn_ca: the Broadcom stack announces Bluetooth play/pause changes; the stock player reads the state back.
+    private static final String PLAY_INFO="com.broadcom.bt.avrcp.profile.action.PLAY_INFO";
     // MediaState.ACTIONS order. Target only the active, already listening OEM player.
     private static final String[] PLAYERS={"com.daudio.av.app.usbmusic","com.daudio.av.app.btaudio.ui",
         "com.daudio.av.app.ipodmusic","com.daudio.app.dipo","com.google.android.projection.sink"};
@@ -20,11 +22,36 @@ public final class MediaReceiver extends BroadcastReceiver {
     private final Runnable retry=new Runnable(){public void run(){requestTrack(false);}};
     private final MediaState state;
     private Context registered;
+    private final BtAvrcp avrcp=new BtAvrcp(new BtAvrcp.Listener(){
+        public void metadata(final String artist,final String title){
+            handler.post(new Runnable(){public void run(){
+                diag("bt metadata (title "+(title==null?"null":"text"+title.length())+")");
+                // The player's widget broadcast is not sent for every skip; the service's own callback is.
+                // An empty artist is left to the player's broadcast, which sends its own "unknown artist" text
+                // for it (BluetoothPlayerManager.onGetMetaData): a new title still clears the old artist.
+                boolean hasArtist=artist!=null&&artist.trim().length()>0;
+                if(title!=null&&title.trim().length()>0)
+                    state.update(1,true,title,hasArtist,artist,false,-1,false,-1,false,SystemClock.elapsedRealtime());
+            }});
+        }
+        public void connected(){handler.post(new Runnable(){public void run(){readPlaying();}});}
+    });
+    /**
+     * jsn_ca: the Bluetooth play state before the first PLAY_INFO (which only arrives on a change), read from the
+     * service's own flag when the link comes up, Cassette opens or the source becomes Bluetooth. Main thread only.
+     */
+    private void readPlaying(){
+        if(!HeadUnit.lacksUnitEvent()||registered==null||state.selectedSource()!=1)return;
+        int playing=avrcp.playing();
+        if(playing>=0)state.playback(1,playing);
+        diag("bt playing flag "+playing);
+    }
     public MediaReceiver(MediaState state){this.state=state;}
     public void start(Context context){
         if(registered!=null)return;
         IntentFilter filter=new IntentFilter();for(String action:MediaState.ACTIONS)filter.addAction(action);
         filter.addAction(MODE_CHANGED);
+        if(HeadUnit.lacksUnitEvent())filter.addAction(PLAY_INFO);
         try{
             Intent sticky=context.registerReceiver(this,filter);registered=context;
             // Resolve the source before merging any sticky metadata. The filter also delivers
@@ -32,20 +59,23 @@ public final class MediaReceiver extends BroadcastReceiver {
             try{
                 Class<?> type=Class.forName("com.hkmc.mode.ModeManager");
                 Object manager=type.getConstructor(Context.class).newInstance(context);
-                state.mode(((Integer)type.getMethod("getCurrentMode").invoke(manager)).intValue());
+                int mode=((Integer)type.getMethod("getCurrentMode").invoke(manager)).intValue();
+                if(HeadUnit.lacksUnitEvent())diag("media mode at start "+mode);
+                state.mode(mode,HeadUnit.lacksUnitEvent()?SystemClock.elapsedRealtime():Long.MIN_VALUE);
             }catch(Exception e){
                 state.mode(-1); // A mode from before suspension may no longer be current.
                 android.util.Log.i("VehicleDash","Initial media mode unavailable; waiting for mode broadcast");
             }
             if(sticky!=null&&!MODE_CHANGED.equals(sticky.getAction()))onReceive(context,sticky);
             if(cassette)requestTrack(true);
+            if(HeadUnit.lacksUnitEvent())avrcp.open(context);
         }catch(RuntimeException e){android.util.Log.e("VehicleDash","Media receiver unavailable",e);}
     }
     void cassetteVisible(boolean visible){
         if(cassette==visible)return;
         cassette=visible;
         handler.removeCallbacks(retry);
-        if(visible)requestTrack(true);
+        if(visible){requestTrack(true);readPlaying();}
     }
     private void requestTrack(boolean allowRetry){
         if(!cassette||registered==null)return;
@@ -62,22 +92,69 @@ public final class MediaReceiver extends BroadcastReceiver {
     }
     public void stop(){
         cassetteVisible(false);
+        avrcp.close();
         if(registered==null)return;
         try{registered.unregisterReceiver(this);}
         catch(RuntimeException e){android.util.Log.e("VehicleDash","Media receiver detach failed",e);}
         finally{registered=null;}
     }
+    /**
+     * jsn_ca test builds: logcat on the head unit rotates within minutes, so media events also go to
+     * external-storage/vn-media-log.txt (at most 256 KB, then it stops). Action, extra names and modes only.
+     */
+    private static boolean diagOff;
+    static synchronized void diag(String line){
+        android.util.Log.i("VehicleDash",line);
+        if(diagOff)return;
+        try{
+            java.io.File f=new java.io.File(android.os.Environment.getExternalStorageDirectory(),"vn-media-log.txt");
+            // The cap holds across restarts: the file's own size decides.
+            if(f.length()>256*1024){diagOff=true;return;}
+            java.io.FileWriter w=new java.io.FileWriter(f,true);
+            String out=new java.text.SimpleDateFormat("HH:mm:ss.SSS",java.util.Locale.US).format(new java.util.Date())+" "+line+"\n";
+            try{w.write(out);}finally{w.close();}
+        }catch(java.io.IOException e){diagOff=true;}
+    }
+    /** PLAY_INFO extras with values: numbers and booleans in full, text as its length only. */
+    private static String values(Intent intent){
+        android.os.Bundle extras=intent.getExtras();
+        if(extras==null)return " none";
+        StringBuilder b=new StringBuilder();
+        for(String key:extras.keySet()){
+            Object v=extras.get(key);
+            b.append(' ').append(key).append('=').append(v instanceof CharSequence?"text"+((CharSequence)v).length():String.valueOf(v));
+        }
+        return b.toString();
+    }
     public void onReceive(Context context,Intent intent){
         if(intent==null)return;
+        if(HeadUnit.lacksUnitEvent()){
+            // jsn_ca test builds: which media broadcasts actually arrive (action and extra names only, no track text).
+            android.os.Bundle extras=intent.getExtras();
+            String name=intent.getStringExtra("filename");
+            diag("media broadcast "+intent.getAction()+" extras "+(extras==null?"none":extras.keySet())
+                +(MODE_CHANGED.equals(intent.getAction())?" mode "+intent.getIntExtra("com.hkmc.mode.EXTRA_MODE_TYPE",-1):"")
+                +(name!=null?" (title text"+name.length()+")":""));
+        }
+        if(PLAY_INFO.equals(intent.getAction())){
+            diag("bt play info"+values(intent));
+            // The Broadcom stack's own extra: PLAYING 1 playing, 0 paused or stopped (car log 2026-12-17).
+            int p=intent.getIntExtra("PLAYING",-1);
+            if(p==0||p==1)state.playback(1,p);else readPlaying();
+            return;
+        }
         if(MODE_CHANGED.equals(intent.getAction())){
             int before=state.selectedSource();
             if(isInitialStickyBroadcast()&&before!=MediaState.UNKNOWN_SOURCE)return;
             int mode=intent.getIntExtra("com.hkmc.mode.EXTRA_MODE_TYPE",-1);
             if(mode<0)return;
-            state.mode(mode);
+            state.mode(mode,HeadUnit.lacksUnitEvent()?SystemClock.elapsedRealtime():Long.MIN_VALUE);
             if(cassette&&before!=state.selectedSource()){
                 handler.removeCallbacks(retry);
                 requestTrack(true);
+            }
+            if(before!=state.selectedSource()&&!isInitialStickyBroadcast()){
+                readPlaying();
             }
             return;
         }

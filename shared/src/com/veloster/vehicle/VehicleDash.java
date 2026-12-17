@@ -17,6 +17,12 @@ import java.lang.ref.WeakReference;
 /** Opt-in in-activity panel; keeps the original content and all OEM controls alive. */
 public final class VehicleDash extends View implements Runnable {
     private static final Telemetry DATA=new Telemetry();
+    static {
+        Telemetry.inferSpeedUnit=Telemetry.hscanFallbacks=HeadUnit.lacksUnitEvent();
+        // The owner's jsn_ca car has no TPMS sensors; at their request it shows their set pressures (psi) instead.
+        if(HeadUnit.lacksUnitEvent())Telemetry.fixedTyrePsi=new float[]{41,41,38,38};
+        CassetteCluster.shuffleWithoutArt=HeadUnit.lacksUnitEvent();
+    }
     private static WeakReference<VehicleDash> current=new WeakReference<VehicleDash>(null);
     private final Activity activity;
     private final PitRenderer renderer=new PitRenderer();
@@ -456,6 +462,11 @@ public final class VehicleDash extends View implements Runnable {
     public static void carReadings(float[] out,long now){ DATA.carReadings(out,now); }
     public static void wheels(byte[] data) { DATA.wheels(data,SystemClock.elapsedRealtime()); }
     public static void rearView(int data) { DATA.rearView(data); }
+    /** jsn_ca climate service outside temperature (DATCTemperatureListener.onOuterTempChanged). */
+    public static void outsideTemp(float temp,int unit) {
+        android.util.Log.i("VehicleDash","climate outside temp "+temp+" unit "+unit);
+        DATA.outside(temp,unit,SystemClock.elapsedRealtime());
+    }
     public static void units(byte[] data) { DATA.units(data,SystemClock.elapsedRealtime()); }
     public static void speed(int data) { DATA.speed(data,SystemClock.elapsedRealtime()); }
     public static void additional(byte[] data) { DATA.additional(data,SystemClock.elapsedRealtime()); }
@@ -561,8 +572,14 @@ public final class VehicleDash extends View implements Runnable {
         final int displayedMode=MediaState.modeForSource(displayed.source);
         new Thread(new Runnable(){public void run(){
             String error=null;
-            try{if(!(command==0?MediaControl.toggle(activity,displayedMode,displayed.playState):MediaControl.step(activity,command>0,displayedMode)))error=UiText.t("현재 재생 소스에서 음악을 제어할 수 없습니다");}
-            catch(Exception e){android.util.Log.e("VehicleDash","Media control unavailable",e);error=UiText.t("음악 제어 요청을 보낼 수 없습니다");}
+            try{if(!(command==0?MediaControl.toggle(activity,displayedMode,displayed.playState):MediaControl.step(activity,command>0,displayedMode))){
+                error=UiText.t("현재 재생 소스에서 음악을 제어할 수 없습니다");
+                if(HeadUnit.lacksUnitEvent())MediaReceiver.diag("media control refused command "+command+" mode "+displayedMode+" state "+displayed.playState);
+            }}
+            catch(Exception e){
+                android.util.Log.e("VehicleDash","Media control unavailable",e);error=UiText.t("음악 제어 요청을 보낼 수 없습니다");
+                if(HeadUnit.lacksUnitEvent())MediaReceiver.diag("media control failed mode "+displayedMode+" "+e);
+            }
             final String message=error;
             activity.runOnUiThread(new Runnable(){public void run(){
                 mediaPending.set(false);
