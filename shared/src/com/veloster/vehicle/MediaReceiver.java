@@ -22,33 +22,30 @@ public final class MediaReceiver extends BroadcastReceiver {
     private final Runnable retry=new Runnable(){public void run(){requestTrack(false);}};
     private final MediaState state;
     private Context registered;
-    private int statusLogs;
     private final BtAvrcp avrcp=new BtAvrcp(new BtAvrcp.Listener(){
-        public void playStatus(final long length,final long position,final int status){
-            handler.post(new Runnable(){public void run(){
-                if(statusLogs<8){statusLogs++;diag("bt play status length "+length+" position "+position+" state "+status);}
-                state.update(1,false,null,false,null,position>=0,position,length>0,length,false,SystemClock.elapsedRealtime());
-                if(status>=0)state.playback(1,status==1?1:0);
-            }});
-        }
         public void metadata(final String artist,final String title){
             handler.post(new Runnable(){public void run(){
                 diag("bt metadata (title "+(title==null?"null":"text"+title.length())+")");
-                // The widget broadcast is not sent for every skip; the service's own callback is.
+                // The player's widget broadcast is not sent for every skip; the service's own callback is.
+                // An empty artist is left to the player's broadcast, which sends its own "unknown artist" text
+                // for it (BluetoothPlayerManager.onGetMetaData): a new title still clears the old artist.
+                boolean hasArtist=artist!=null&&artist.trim().length()>0;
                 if(title!=null&&title.trim().length()>0)
-                    state.update(1,true,title,artist!=null,artist,false,-1,false,-1,false,SystemClock.elapsedRealtime());
+                    state.update(1,true,title,hasArtist,artist,false,-1,false,-1,false,SystemClock.elapsedRealtime());
             }});
         }
+        public void connected(){handler.post(new Runnable(){public void run(){readPlaying();}});}
     });
-    /** jsn_ca: ask the Bluetooth service for length and position when Cassette shows Bluetooth music. */
-    private final Runnable poll=new Runnable(){public void run(){
-        handler.removeCallbacks(this);
-        if(!cassette||registered==null||state.selectedSource()!=1)return;
-        // The 2018 Canadian service never answers getPlayStatus (no onGetPlayStatusRsp call in Bluetooth.odex),
-        // so it is asked once per Cassette visit and source switch only, to show in the log if a phone answers.
-        if(avrcp.connected())avrcp.requestPlayStatus();
-    }};
-    private void pollBluetooth(){if(HeadUnit.lacksUnitEvent()){handler.removeCallbacks(poll);handler.post(poll);}}
+    /**
+     * jsn_ca: the Bluetooth play state before the first PLAY_INFO (which only arrives on a change), read from the
+     * service's own flag when the link comes up, Cassette opens or the source becomes Bluetooth. Main thread only.
+     */
+    private void readPlaying(){
+        if(!HeadUnit.lacksUnitEvent()||registered==null||state.selectedSource()!=1)return;
+        int playing=avrcp.playing();
+        if(playing>=0)state.playback(1,playing);
+        diag("bt playing flag "+playing);
+    }
     public MediaReceiver(MediaState state){this.state=state;}
     public void start(Context context){
         if(registered!=null)return;
@@ -78,8 +75,7 @@ public final class MediaReceiver extends BroadcastReceiver {
         if(cassette==visible)return;
         cassette=visible;
         handler.removeCallbacks(retry);
-        if(HeadUnit.lacksUnitEvent())handler.removeCallbacks(poll);
-        if(visible){requestTrack(true);pollBluetooth();}
+        if(visible){requestTrack(true);readPlaying();}
     }
     private void requestTrack(boolean allowRetry){
         if(!cassette||registered==null)return;
@@ -106,17 +102,18 @@ public final class MediaReceiver extends BroadcastReceiver {
      * jsn_ca test builds: logcat on the head unit rotates within minutes, so media events also go to
      * external-storage/vn-media-log.txt (at most 256 KB, then it stops). Action, extra names and modes only.
      */
-    private static long diagBytes;
+    private static boolean diagOff;
     static synchronized void diag(String line){
         android.util.Log.i("VehicleDash",line);
-        if(diagBytes>256*1024)return;
+        if(diagOff)return;
         try{
             java.io.File f=new java.io.File(android.os.Environment.getExternalStorageDirectory(),"vn-media-log.txt");
+            // The cap holds across restarts: the file's own size decides.
+            if(f.length()>256*1024){diagOff=true;return;}
             java.io.FileWriter w=new java.io.FileWriter(f,true);
             String out=new java.text.SimpleDateFormat("HH:mm:ss.SSS",java.util.Locale.US).format(new java.util.Date())+" "+line+"\n";
             try{w.write(out);}finally{w.close();}
-            diagBytes+=out.length();
-        }catch(java.io.IOException e){diagBytes=Long.MAX_VALUE;}
+        }catch(java.io.IOException e){diagOff=true;}
     }
     /** PLAY_INFO extras with values: numbers and booleans in full, text as its length only. */
     private static String values(Intent intent){
@@ -134,14 +131,16 @@ public final class MediaReceiver extends BroadcastReceiver {
         if(HeadUnit.lacksUnitEvent()){
             // jsn_ca test builds: which media broadcasts actually arrive (action and extra names only, no track text).
             android.os.Bundle extras=intent.getExtras();
+            String name=intent.getStringExtra("filename");
             diag("media broadcast "+intent.getAction()+" extras "+(extras==null?"none":extras.keySet())
-                +(MODE_CHANGED.equals(intent.getAction())?" mode "+intent.getIntExtra("com.hkmc.mode.EXTRA_MODE_TYPE",-1):""));
+                +(MODE_CHANGED.equals(intent.getAction())?" mode "+intent.getIntExtra("com.hkmc.mode.EXTRA_MODE_TYPE",-1):"")
+                +(name!=null?" (title text"+name.length()+")":""));
         }
         if(PLAY_INFO.equals(intent.getAction())){
             diag("bt play info"+values(intent));
             // The Broadcom stack's own extra: PLAYING 1 playing, 0 paused or stopped (car log 2026-12-17).
-            if(intent.hasExtra("PLAYING")){int p=intent.getIntExtra("PLAYING",-1);if(p==0||p==1)state.playback(1,p);}
-            pollBluetooth();
+            int p=intent.getIntExtra("PLAYING",-1);
+            if(p==0||p==1)state.playback(1,p);else readPlaying();
             return;
         }
         if(MODE_CHANGED.equals(intent.getAction())){
@@ -153,7 +152,9 @@ public final class MediaReceiver extends BroadcastReceiver {
             if(cassette&&before!=state.selectedSource()){
                 handler.removeCallbacks(retry);
                 requestTrack(true);
-                pollBluetooth();
+            }
+            if(before!=state.selectedSource()&&!isInitialStickyBroadcast()){
+                readPlaying();
             }
             return;
         }
@@ -175,7 +176,6 @@ public final class MediaReceiver extends BroadcastReceiver {
             }
             state.artwork(source,intent.hasExtra("artwork_uri"),intent.getStringExtra("artwork_uri"),
                 intent.getByteArrayExtra("artwork_raw_image"),intent.getBooleanExtra("default",false));
-            if(source==1&&HeadUnit.lacksUnitEvent()&&!isInitialStickyBroadcast())pollBluetooth();
             if(source==1&&intent.hasExtra("playing_state"))state.playback(source,intent.getBooleanExtra("playing_state",false)?1:0);
             else if(source==4&&intent.hasExtra("state")){
                 int status=intent.getIntExtra("state",0);state.playback(source,status==2?1:status==1?0:-1);

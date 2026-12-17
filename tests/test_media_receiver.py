@@ -52,11 +52,10 @@ public interface BluetoothProfile {
 public class Environment {public static java.io.File getExternalStorageDirectory(){throw new AssertionError("no media log off jsn_ca");}}''',
     'com/veloster/vehicle/BtAvrcp.java': '''package com.veloster.vehicle;
 final class BtAvrcp {
- interface Listener {void playStatus(long l,long p,int s);}
+ interface Listener {void metadata(String a,String t);void connected();}
  BtAvrcp(Listener l){}
  void open(android.content.Context c){throw new AssertionError("jsn_ca only");}
- boolean connected(){return false;}
- void requestPlayStatus(){}
+ int playing(){throw new AssertionError("jsn_ca only");}
  void close(){}
 }''',
     'com/veloster/vehicle/HeadUnit.java': '''package com.veloster.vehicle;

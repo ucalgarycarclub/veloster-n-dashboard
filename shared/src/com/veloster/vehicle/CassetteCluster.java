@@ -98,8 +98,10 @@ final class CassetteCluster extends ClusterKit {
             // A single moving assembly: shell, label, tape packs, window and both hubs.
             c.translate(0,drop);
         }
+        // A song is its source and title: the artist can fill in a moment later (jsn_ca Bluetooth sends the title
+        // first, then the player's "unknown artist"), which must not draw a second colour for the same song.
         selectTape(has?artwork:null,has&&(music.artworkBytes!=null||!music.artworkUri.isEmpty()),
-            has&&!music.title.isEmpty()?music.source+"\n"+music.title+"\n"+music.artist:"");
+            has&&!music.title.isEmpty()?music.source+"\n"+music.title:"");
         if(shell!=null)blit(c,printed!=null?printed:shell,0,0,480,282,34,67,514,349);
         else{
             round(c,34,67,514,349,12,0xff503c2d);

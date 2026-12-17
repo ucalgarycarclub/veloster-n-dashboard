@@ -28,9 +28,9 @@ public class VehicleDash {public static int writes,clears;
  public static void driveMode(byte v,byte m){writes++;}
  public static void outsideTemp(float t,int u){writes++;}
 }''',
-    'com/veloster/vehicle/HeadUnit.java': 'package com.veloster.vehicle;public final class HeadUnit {public static boolean lacksUnitEvent(){return false;}}',
+    'com/veloster/vehicle/HeadUnit.java': 'package com.veloster.vehicle;public final class HeadUnit {public static boolean ca;public static boolean lacksUnitEvent(){return ca;}}',
     'com/hkmc/datc/DATCTemperatureListener.java': 'package com.hkmc.datc;public class DATCTemperatureListener {public void onOuterTempChanged(float t,int u){}public void onInnerOuterAllTemperatureChanged(float a,int b,float c,int d,float e,int f,int g){}}',
-    'com/hkmc/datc/DATCManager.java': 'package com.hkmc.datc;public class DATCManager {public DATCManager(android.content.Context c){}public void addTemperatureListener(DATCTemperatureListener l){}public void removeTemperatureListener(DATCTemperatureListener l){}}',
+    'com/hkmc/datc/DATCManager.java': 'package com.hkmc.datc;public class DATCManager {public static int adds,removes;public static DATCTemperatureListener current;public DATCManager(android.content.Context c){}public void addTemperatureListener(DATCTemperatureListener l){adds++;current=l;}public void removeTemperatureListener(DATCTemperatureListener l){removes++;}}',
     'com/veloster/dashboard/HscanDataClient.java': '''package com.veloster.dashboard;
 final class HscanDataClient {interface Gate {boolean accepts();}static int fail,creates,starts,stops;static Gate gate;
  boolean live;HscanDataClient(Gate g){creates++;if(fail-->0)throw new IllegalStateException("HSCAN unavailable");gate=g;}
@@ -75,7 +75,7 @@ HARNESS = '''package com.veloster.dashboard;
 import android.content.Context;import android.os.Handler;import com.hkmc.micom.*;import com.hkmc.bcm.*;import com.hkmc.pgs.*;import com.veloster.vehicle.VehicleDash;
 public class VehicleDataClientHarness {
  static void check(boolean ok,String s){if(!ok)throw new AssertionError(s);}
- static VehicleDataClient fresh(){Handler.jobs.clear();NModeManager.reset();VehicleInfoManager.reset();BCMManager.reset();PgsManager.reset();HscanDataClient.fail=HscanDataClient.creates=HscanDataClient.starts=HscanDataClient.stops=0;VehicleDash.writes=VehicleDash.clears=0;return new VehicleDataClient(new Context());}
+ static VehicleDataClient fresh(){Handler.jobs.clear();NModeManager.reset();VehicleInfoManager.reset();BCMManager.reset();PgsManager.reset();HscanDataClient.fail=HscanDataClient.creates=HscanDataClient.starts=HscanDataClient.stops=0;VehicleDash.writes=VehicleDash.clears=0;com.veloster.vehicle.HeadUnit.ca=false;com.hkmc.datc.DATCManager.adds=com.hkmc.datc.DATCManager.removes=0;com.hkmc.datc.DATCManager.current=null;return new VehicleDataClient(new Context());}
  static void ready(){VehicleDataClient c=fresh();c.start();c.start();check(Handler.jobs.isEmpty(),"all ready stops retrying");check(NModeManager.adds==1&&PgsManager.adds==1&&HscanDataClient.starts==1,"start idempotent");c.stop();check(NModeManager.removes==1&&PgsManager.removes==1&&HscanDataClient.stops==1,"all subscriptions released");}
  static void delayedRear(){VehicleDataClient c=fresh();PgsManager.failCreate=2;c.start();check(Handler.jobs.size()==1&&Handler.delay==2000,"PGS-only startup failure retried");Handler.next();check(Handler.delay==4000,"retry backoff");Handler.next();check(Handler.jobs.isEmpty()&&PgsManager.adds==1,"late PGS connects");check(NModeManager.creates==1&&VehicleInfoManager.creates==1&&BCMManager.creates==1,"ready peers not duplicated");c.stop();}
  static void delayedHscan(){VehicleDataClient c=fresh();HscanDataClient.fail=1;c.start();check(Handler.jobs.size()==1,"HSCAN-only failure retried");Handler.next();check(HscanDataClient.starts==1&&Handler.jobs.isEmpty(),"HSCAN recovered");c.stop();}
@@ -85,7 +85,9 @@ public class VehicleDataClientHarness {
  static void stopInvalidates(){VehicleDataClient c=fresh();c.start();NModeListener n=NModeManager.current;VehicleInfoListener v=VehicleInfoManager.current;PgsStatusListener r=PgsManager.current;BCMPowerListener p=BCMManager.current;c.stop();c.start();n.onOilCoolantTemperature(new byte[0]);v.onVehicleSpeedChanged(42);r.onRVMViewStatusChanged(1);p.onIgnitionChanged(false);check(VehicleDash.writes==0&&HscanDataClient.gate.accepts(),"old generation cannot mutate resumed session");c.stop();}
  static void boundedRetry(){VehicleDataClient c=fresh();PgsManager.failCreate=100;c.start();for(int i=0;i<12;i++){c.run();check(Handler.jobs.size()==1&&Handler.delay<=30000,"bounded single retry");}check(Handler.delay==30000,"delay caps at 30 sec");c.stop();check(Handler.jobs.isEmpty(),"stop cancels retries");c.start();check(Handler.delay==2000,"fresh session resets backoff");c.stop();}
  static void ignitionGate(){VehicleDataClient c=fresh();BCMManager.ignition=false;c.start();NModeManager.current.onOilCoolantTemperature(new byte[0]);check(VehicleDash.writes==0&&HscanDataClient.starts==0,"off gates receive");BCMManager.current.onIgnitionChanged(true);check(HscanDataClient.starts==1,"ignition starts receive");NModeManager.current.onOilCoolantTemperature(new byte[0]);check(VehicleDash.writes==1,"on delivers");BCMManager.current.onIgnitionChanged(false);check(HscanDataClient.stops==1&&!HscanDataClient.gate.accepts(),"off stops receive");c.stop();}
- public static void main(String[] a){ready();delayedRear();delayedHscan();failedRegistration();failedCleanup();powerFailure();stopInvalidates();boundedRetry();ignitionGate();System.out.println("PASS 9 vehicle subscription lifecycle scenarios");}
+ // jsn_ca: the outside temperature is sent again only to a new climate subscriber, so ignition on re-subscribes.
+ static void climateResubscribe(){VehicleDataClient c=fresh();com.veloster.vehicle.HeadUnit.ca=true;BCMManager.ignition=false;c.start();com.hkmc.datc.DATCTemperatureListener first=com.hkmc.datc.DATCManager.current;check(com.hkmc.datc.DATCManager.adds==1&&Handler.jobs.isEmpty(),"climate subscribed once");first.onOuterTempChanged(20,1);check(VehicleDash.writes==0,"off gates the outside temperature");BCMManager.current.onIgnitionChanged(true);check(com.hkmc.datc.DATCManager.removes==1&&Handler.jobs.size()==1&&Handler.delay==0,"ignition on drops the old climate subscription");Handler.next();check(com.hkmc.datc.DATCManager.adds==2&&Handler.jobs.isEmpty(),"climate subscribed again");first.onOuterTempChanged(20,1);check(VehicleDash.writes==0,"old climate listener ignored");com.hkmc.datc.DATCManager.current.onOuterTempChanged(20,1);check(VehicleDash.writes==1,"new climate listener delivers");BCMManager.current.onIgnitionChanged(false);check(com.hkmc.datc.DATCManager.removes==1&&Handler.jobs.isEmpty(),"ignition off keeps it");c.stop();check(com.hkmc.datc.DATCManager.removes==2,"stop releases climate");}
+ public static void main(String[] a){ready();delayedRear();delayedHscan();failedRegistration();failedCleanup();powerFailure();stopInvalidates();boundedRetry();ignitionGate();climateResubscribe();System.out.println("PASS 10 vehicle subscription lifecycle scenarios");}
 }'''
 
 class VehicleDataClientTests(unittest.TestCase):
@@ -106,7 +108,7 @@ class VehicleDataClientTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             result = subprocess.run([java, '-cp', str(root), 'com.veloster.dashboard.VehicleDataClientHarness'], capture_output=True, text=True, timeout=20)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn('PASS 9', result.stdout)
+            self.assertIn('PASS 10', result.stdout)
 
 if __name__ == '__main__':
     unittest.main()

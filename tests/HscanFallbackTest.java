@@ -58,6 +58,8 @@ public final class HscanFallbackTest {
         check(near(t,Telemetry.AMBIENT,-15.5f,120000),"outside stays live with the car");
         check(near(t,Telemetry.TPMS_FL,41,120000)&&near(t,Telemetry.TPMS_FR,41,120000)&&near(t,Telemetry.TPMS_RL,38,120000)&&near(t,Telemetry.TPMS_RR,38,120000),"fixed tyres");
         t.outside(5f,1,120001);check(near(t,Telemetry.AMBIENT,-15f,120001),"unit 1 read as F");
+        t.outside(-40f,0,120001);check(near(t,Telemetry.AMBIENT,-15f,120001),"climate manager's empty -40 ignored");
+        t.outside(-40f,1,120001);check(near(t,Telemetry.AMBIENT,-15f,120001),"empty -40 F ignored too");
         t.outside(200f,0,120002);check(!t.sample(Telemetry.AMBIENT,120002).valid,"implausible outside rejected");
         Telemetry.fixedTyrePsi=null;
         Telemetry.hscanFallbacks=false;

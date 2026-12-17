@@ -254,10 +254,14 @@ public final class Telemetry {
         if(gearRun>=3)put(8,g,true,now);
     }
     /**
-     * Climate-service outside temperature (jsn_ca). The unit argument's meaning is not documented: 1 is read as
-     * Fahrenheit, anything else as Celsius, and only -50..60 C is accepted. To be checked against the cluster.
+     * Climate-service outside temperature (jsn_ca). Unit 1 is Fahrenheit, anything else Celsius (on the car
+     * 2026-12-17: 20.0 with unit 1 while the cluster read -7 C); only -50..60 C is accepted.
+     * Exactly -40 is the climate manager's empty status (DatcStatus() starts both scales at -40.0, and
+     * addTemperatureListener reports it at once, before the climate service's first answer), so it is skipped and
+     * the last reading stays.
      */
     public synchronized void outside(float temp,int unit,long now){
+        if(temp==-40f)return;
         float c=unit==1?(temp-32)*5f/9:temp;
         boolean ok=!Float.isNaN(c)&&c>=-50&&c<=60;
         outsideC=ok?c:Float.NaN;

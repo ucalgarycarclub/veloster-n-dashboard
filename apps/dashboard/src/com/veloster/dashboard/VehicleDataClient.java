@@ -60,6 +60,9 @@ final class VehicleDataClient implements Runnable {
                     if(current!=null)current.stop();
                     VehicleDash.ignition(on);
                     if(on&&current!=null)current.start();
+                    // jsn_ca: the clear above drops the outside temperature, which the climate service sends again
+                    // only on a change, but at once to a new subscriber (DATCService.registerDATCListener).
+                    if(on&&climate!=null){releaseClimate();handler.postDelayed(VehicleDataClient.this,0);}
                 }
                 }
             }};
