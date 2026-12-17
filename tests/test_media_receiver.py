@@ -16,6 +16,7 @@ public class Handler {
  public Handler(Looper l){}
  public void removeCallbacks(Runnable r){if(r==pending)pending=null;}
  public boolean postDelayed(Runnable r,long ms){assert pending==null && ms==1500;pending=r;return true;}
+ public boolean post(Runnable r){throw new AssertionError("avrcp is jsn_ca only");}
  public static void fire(){Runnable r=pending;pending=null;r.run();}
 }''',
     'android/util/Log.java': '''package android.util;
@@ -42,7 +43,11 @@ public class Intent {
     'android/os/Bundle.java': '''package android.os;
 public class Bundle {private final java.util.Set<String> keys;
  public Bundle(java.util.Set<String> k){keys=k;}
- public java.util.Set<String> keySet(){return keys;}}''',
+ public java.util.Set<String> keySet(){return keys;}
+ public Object get(String k){return null;}}''',
+    'android/bluetooth/BluetoothProfile.java': '''package android.bluetooth;
+public interface BluetoothProfile {
+ interface ServiceListener {void onServiceConnected(int profile,BluetoothProfile proxy);void onServiceDisconnected(int profile);}}''',
     'android/os/Environment.java': '''package android.os;
 public class Environment {public static java.io.File getExternalStorageDirectory(){throw new AssertionError("no media log off jsn_ca");}}''',
     'com/veloster/vehicle/HeadUnit.java': '''package com.veloster.vehicle;
@@ -128,7 +133,7 @@ class MediaReceiverTests(unittest.TestCase):
     def test_cassette_refresh(self):
         java, javac = java_tools()
         with tempfile.TemporaryDirectory() as tmp:
-            files = [VEHICLE / 'MediaReceiver.java', VEHICLE / 'MediaState.java']
+            files = [VEHICLE / 'MediaReceiver.java', VEHICLE / 'MediaState.java', VEHICLE / 'BtAvrcp.java']
             for name, text in {**STUBS, 'MediaReceiverHarness.java': HARNESS}.items():
                 path = Path(tmp) / name
                 path.parent.mkdir(parents=True, exist_ok=True)

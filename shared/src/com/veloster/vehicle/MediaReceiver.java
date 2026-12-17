@@ -12,6 +12,8 @@ import android.os.SystemClock;
 public final class MediaReceiver extends BroadcastReceiver {
     private static final String MODE_CHANGED="com.hkmc.intent.action.MODE_CHANGED";
     private static final String REFRESH="com.hkmc.request.widgetupdate";
+    // jsn_ca: the Broadcom stack announces Bluetooth play/pause changes; the stock player reads the state back.
+    private static final String PLAY_INFO="com.broadcom.bt.avrcp.profile.action.PLAY_INFO";
     // MediaState.ACTIONS order. Target only the active, already listening OEM player.
     private static final String[] PLAYERS={"com.daudio.av.app.usbmusic","com.daudio.av.app.btaudio.ui",
         "com.daudio.av.app.ipodmusic","com.daudio.app.dipo","com.google.android.projection.sink"};
@@ -20,11 +22,15 @@ public final class MediaReceiver extends BroadcastReceiver {
     private final Runnable retry=new Runnable(){public void run(){requestTrack(false);}};
     private final MediaState state;
     private Context registered;
+    private final BtAvrcp avrcp=new BtAvrcp(new Runnable(){public void run(){
+        handler.post(new Runnable(){public void run(){diag("avrcp connected");readBluetooth(true);}});
+    }});
     public MediaReceiver(MediaState state){this.state=state;}
     public void start(Context context){
         if(registered!=null)return;
         IntentFilter filter=new IntentFilter();for(String action:MediaState.ACTIONS)filter.addAction(action);
         filter.addAction(MODE_CHANGED);
+        if(HeadUnit.lacksUnitEvent())filter.addAction(PLAY_INFO);
         try{
             Intent sticky=context.registerReceiver(this,filter);registered=context;
             // Resolve the source before merging any sticky metadata. The filter also delivers
@@ -41,6 +47,7 @@ public final class MediaReceiver extends BroadcastReceiver {
             }
             if(sticky!=null&&!MODE_CHANGED.equals(sticky.getAction()))onReceive(context,sticky);
             if(cassette)requestTrack(true);
+            if(HeadUnit.lacksUnitEvent())avrcp.open(context);
         }catch(RuntimeException e){android.util.Log.e("VehicleDash","Media receiver unavailable",e);}
     }
     void cassetteVisible(boolean visible){
@@ -64,6 +71,7 @@ public final class MediaReceiver extends BroadcastReceiver {
     }
     public void stop(){
         cassetteVisible(false);
+        avrcp.close();
         if(registered==null)return;
         try{registered.unregisterReceiver(this);}
         catch(RuntimeException e){android.util.Log.e("VehicleDash","Media receiver detach failed",e);}
@@ -85,6 +93,39 @@ public final class MediaReceiver extends BroadcastReceiver {
             diagBytes+=out.length();
         }catch(java.io.IOException e){diagBytes=Long.MAX_VALUE;}
     }
+    /** PLAY_INFO extras with values: numbers and booleans in full, text as its length only. */
+    private static String values(Intent intent){
+        android.os.Bundle extras=intent.getExtras();
+        if(extras==null)return " none";
+        StringBuilder b=new StringBuilder();
+        for(String key:extras.keySet()){
+            Object v=extras.get(key);
+            b.append(' ').append(key).append('=').append(v instanceof CharSequence?"text"+((CharSequence)v).length():String.valueOf(v));
+        }
+        return b.toString();
+    }
+    /**
+     * jsn_ca: play state and, when the Broadcom metadata carries it, the track length, read the same synchronous way
+     * the stock Bluetooth app does. Called on events only (connect, play/pause notice, track change), never polled.
+     */
+    private void readBluetooth(boolean probe){
+        if(!avrcp.connected())return;
+        int playing=avrcp.status(5);
+        if(playing>=0)state.playback(1,playing==1?1:0);
+        if(!probe)return;
+        StringBuilder b=new StringBuilder("bt avrcp status");
+        for(int i=1;i<=6;i++)b.append(' ').append(i).append('=').append(avrcp.status(i));
+        b.append(" meta");
+        long duration=-1;
+        for(int i=3;i<=8;i++){
+            String v=avrcp.meta(i);
+            long ms=BtAvrcp.durationMs(v);
+            if(i==7)duration=ms;
+            b.append(' ').append(i).append('=').append(v==null?"null":ms>=0||v.trim().matches("\\d{1,4}")?v.trim():"text"+v.length());
+        }
+        diag(b.toString());
+        if(duration>0)state.update(1,false,null,false,null,false,-1,true,duration,false,SystemClock.elapsedRealtime());
+    }
     public void onReceive(Context context,Intent intent){
         if(intent==null)return;
         if(HeadUnit.lacksUnitEvent()){
@@ -92,6 +133,11 @@ public final class MediaReceiver extends BroadcastReceiver {
             android.os.Bundle extras=intent.getExtras();
             diag("media broadcast "+intent.getAction()+" extras "+(extras==null?"none":extras.keySet())
                 +(MODE_CHANGED.equals(intent.getAction())?" mode "+intent.getIntExtra("com.hkmc.mode.EXTRA_MODE_TYPE",-1):""));
+        }
+        if(PLAY_INFO.equals(intent.getAction())){
+            diag("bt play info"+values(intent));
+            readBluetooth(false);
+            return;
         }
         if(MODE_CHANGED.equals(intent.getAction())){
             int before=state.selectedSource();
@@ -123,6 +169,7 @@ public final class MediaReceiver extends BroadcastReceiver {
             }
             state.artwork(source,intent.hasExtra("artwork_uri"),intent.getStringExtra("artwork_uri"),
                 intent.getByteArrayExtra("artwork_raw_image"),intent.getBooleanExtra("default",false));
+            if(source==1&&HeadUnit.lacksUnitEvent()&&!isInitialStickyBroadcast())readBluetooth(true);
             if(source==1&&intent.hasExtra("playing_state"))state.playback(source,intent.getBooleanExtra("playing_state",false)?1:0);
             else if(source==4&&intent.hasExtra("state")){
                 int status=intent.getIntExtra("state",0);state.playback(source,status==2?1:status==1?0:-1);
