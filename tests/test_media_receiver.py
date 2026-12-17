@@ -37,7 +37,16 @@ public class Intent {
  public int getIntExtra(String k,int d){return hasExtra(k)?(Integer)data.get(k):d;}
  public long getLongExtra(String k,long d){return hasExtra(k)?(Long)data.get(k):d;}
  public boolean getBooleanExtra(String k,boolean d){return hasExtra(k)?(Boolean)data.get(k):d;}
+ public android.os.Bundle getExtras(){return new android.os.Bundle(data.keySet());}
 }''',
+    'android/os/Bundle.java': '''package android.os;
+public class Bundle {private final java.util.Set<String> keys;
+ public Bundle(java.util.Set<String> k){keys=k;}
+ public java.util.Set<String> keySet(){return keys;}}''',
+    'android/os/Environment.java': '''package android.os;
+public class Environment {public static java.io.File getExternalStorageDirectory(){throw new AssertionError("no media log off jsn_ca");}}''',
+    'com/veloster/vehicle/HeadUnit.java': '''package com.veloster.vehicle;
+public final class HeadUnit {public static boolean lacksUnitEvent(){return false;}}''',
     'android/content/IntentFilter.java': '''package android.content;
 public class IntentFilter {public void addAction(String a){}}''',
     'android/content/BroadcastReceiver.java': '''package android.content;

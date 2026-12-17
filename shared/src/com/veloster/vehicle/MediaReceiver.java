@@ -33,8 +33,8 @@ public final class MediaReceiver extends BroadcastReceiver {
                 Class<?> type=Class.forName("com.hkmc.mode.ModeManager");
                 Object manager=type.getConstructor(Context.class).newInstance(context);
                 int mode=((Integer)type.getMethod("getCurrentMode").invoke(manager)).intValue();
-                if(HeadUnit.lacksUnitEvent())android.util.Log.i("VehicleDash","media mode at start "+mode);
-                state.mode(mode);
+                if(HeadUnit.lacksUnitEvent())diag("media mode at start "+mode);
+                state.mode(mode,HeadUnit.lacksUnitEvent()?SystemClock.elapsedRealtime():Long.MIN_VALUE);
             }catch(Exception e){
                 state.mode(-1); // A mode from before suspension may no longer be current.
                 android.util.Log.i("VehicleDash","Initial media mode unavailable; waiting for mode broadcast");
@@ -69,12 +69,28 @@ public final class MediaReceiver extends BroadcastReceiver {
         catch(RuntimeException e){android.util.Log.e("VehicleDash","Media receiver detach failed",e);}
         finally{registered=null;}
     }
+    /**
+     * jsn_ca test builds: logcat on the head unit rotates within minutes, so media events also go to
+     * external-storage/vn-media-log.txt (at most 256 KB, then it stops). Action, extra names and modes only.
+     */
+    private static long diagBytes;
+    private static synchronized void diag(String line){
+        android.util.Log.i("VehicleDash",line);
+        if(diagBytes>256*1024)return;
+        try{
+            java.io.File f=new java.io.File(android.os.Environment.getExternalStorageDirectory(),"vn-media-log.txt");
+            java.io.FileWriter w=new java.io.FileWriter(f,true);
+            String out=new java.text.SimpleDateFormat("HH:mm:ss.SSS",java.util.Locale.US).format(new java.util.Date())+" "+line+"\n";
+            try{w.write(out);}finally{w.close();}
+            diagBytes+=out.length();
+        }catch(java.io.IOException e){diagBytes=Long.MAX_VALUE;}
+    }
     public void onReceive(Context context,Intent intent){
         if(intent==null)return;
         if(HeadUnit.lacksUnitEvent()){
             // jsn_ca test builds: which media broadcasts actually arrive (action and extra names only, no track text).
             android.os.Bundle extras=intent.getExtras();
-            android.util.Log.i("VehicleDash","media broadcast "+intent.getAction()+" extras "+(extras==null?"none":extras.keySet())
+            diag("media broadcast "+intent.getAction()+" extras "+(extras==null?"none":extras.keySet())
                 +(MODE_CHANGED.equals(intent.getAction())?" mode "+intent.getIntExtra("com.hkmc.mode.EXTRA_MODE_TYPE",-1):""));
         }
         if(MODE_CHANGED.equals(intent.getAction())){
@@ -82,7 +98,7 @@ public final class MediaReceiver extends BroadcastReceiver {
             if(isInitialStickyBroadcast()&&before!=MediaState.UNKNOWN_SOURCE)return;
             int mode=intent.getIntExtra("com.hkmc.mode.EXTRA_MODE_TYPE",-1);
             if(mode<0)return;
-            state.mode(mode);
+            state.mode(mode,HeadUnit.lacksUnitEvent()?SystemClock.elapsedRealtime():Long.MIN_VALUE);
             if(cassette&&before!=state.selectedSource()){
                 handler.removeCallbacks(retry);
                 requestTrack(true);
